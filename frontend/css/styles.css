@@ -6170,3 +6170,20 @@ textarea {
   margin-bottom: 0;
   padding: 18px 18px 6px;
 }
+
+/* 한글 제목·본문은 어절 단위로 줄바꿈하고, 공백 없는 아주 긴 문자열만 강제로 끊는다. */
+.event-detail-scroll h2,
+.event-info-row p,
+.event-info-row strong,
+.calendar-event strong,
+.calendar-event small,
+.schedule-card strong,
+.schedule-card small,
+.group-event-row strong,
+.group-event-row small,
+.candidate-card h3,
+.candidate-card p,
+.notification-card strong {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
