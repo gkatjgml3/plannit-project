@@ -1583,6 +1583,7 @@ function renderEventForm() {
         ${state.eventFormError ? `<p class="event-form-error" role="alert">${icon("warning")}${state.eventFormError}</p>` : ""}
       </form>
       <footer class="event-form-footer" ${hasModal ? "inert" : ""}>
+        <p class="submit-hint event-submit-hint" ${draft.title.trim() ? "hidden" : ""}>제목을 입력하면 저장할 수 있어요.</p>
         <button class="primary-button event-submit" type="submit" form="event-form" ${draft.title.trim() ? "" : "disabled"}>저장</button>
       </footer>
       ${renderDateTimePicker()}${renderAlarmPicker()}
@@ -2068,6 +2069,7 @@ function getEventGroups(eventId) {
 // 출력값: 현재 계정이 볼 수 있는 일정
 // 기능: 내 일정과 참여 그룹에서 공유한 일정을 캘린더와 검색에 제공한다.
 function getVisibleEvents() {
+  if (api) return state.events;
   const sharedWithMe = new Set(getMyGroups().flatMap(({ eventIds }) => eventIds));
   const linkedEvents = new Set(state.groups.flatMap(({ eventIds }) => eventIds));
   return state.events.filter((item) => {
@@ -2082,6 +2084,11 @@ function getVisibleEvents() {
 // 기능: 작성자 또는 그룹 일정의 그룹 소유자에게 편집 버튼을 제공한다.
 function canEditEvent(item) {
   if (!item) return false;
+  if (api) {
+    if (item.sharedToMe) return false;
+    if (item.isMine) return true;
+    return Boolean(item.teamId) && state.groups.some((group) => group.id === item.teamId && group.myRole === "OWNER");
+  }
   if (item.createdBy === undefined || item.createdBy === state.profile.username) return true;
   return item.category === "그룹" && getEventGroups(item.id).some((group) => group.ownerUsername === state.profile.username);
 }
@@ -2497,13 +2504,155 @@ async function bootstrapSession() {
 // 출력값: 없음
 // 기능: 로그인 직후 시간표·그룹·일정·알림을 서버에서 한 번에 불러온다.
 async function loadAllData() {
-  await loadServerData();
+  await loadEvents(state.selectedDate);
+}
+
+// 입력값: 기준 날짜 YYYY-MM-DD
+// 출력값: 서버에서 한 번에 조회할 기간(from, to)과 기준 월(center)
+// 기능: 기준 월의 앞뒤 한 달씩, 최대 366일 제한 안의 조회 기간을 만든다.
+function getEventWindow(dateKey) {
+  const [year, month] = dateKey.split("-").map(Number);
+  const from = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+  const to = new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10);
+  return { from, to, center: `${year}-${String(month).padStart(2, "0")}` };
+}
+
+let eventLoadSequence = 0;
+// 입력값: 기준 날짜 YYYY-MM-DD
+// 출력값: 없음
+// 기능: 기준 월 앞뒤 한 달의 일정을 서버에서 받아 화면 일정으로 바꾼다. 늦게 도착한 이전 요청의 결과는 버린다.
+async function loadEvents(dateKey) {
+  const sequence = ++eventLoadSequence;
+  const { from, to, center } = getEventWindow(dateKey);
+  const rawEvents = await api.listEvents(from, to);
+  if (sequence !== eventLoadSequence) return;
+  state.events = rawEvents.map((item) => serverMappers.eventFromServer(item, state.profile.id));
+  state.eventWindowCenter = center;
+  linkGroupEvents();
 }
 
 // 입력값: 없음
 // 출력값: 없음
-// 기능: 이 단계에서 서버 데이터 불러오기 항목이 추가될 자리(일정·시간표·그룹·알림 단계에서 채운다).
-async function loadServerData() {}
+// 기능: 각 그룹에 속한 일정(그룹 일정과 공유받은 일정)의 id를 다시 계산한다.
+function linkGroupEvents() {
+  for (const group of state.groups) {
+    group.eventIds = state.events.filter((item) => item.teamId === group.id || item.sharedTeamIds?.includes(group.id)).map((item) => item.id);
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 홈이나 캘린더가 지금 보는 달이 불러온 기간 밖이면 그 달의 일정을 다시 불러온다.
+function syncEventWindow() {
+  if (!api || !state.profile.id || state.booting) return;
+  const dateKey = state.currentView === "calendar" ? toDateKey(state.calendarYear, state.calendarMonth, 1) : state.currentView === "home" ? state.selectedDate : "";
+  if (!dateKey || dateKey.slice(0, 7) === state.eventWindowCenter) return;
+  const load = () => loadEvents(dateKey);
+  void runServerTask(load, { retry: load });
+}
+
+// 입력값: 숫자 배열 두 개
+// 출력값: 같은 값을 담고 있는지 여부
+// 기능: 공유 그룹 목록이 바뀌었는지 순서와 상관없이 비교한다.
+function hasSameIds(first, second) {
+  return first.length === second.length && first.every((id) => second.includes(id));
+}
+
+// 입력값: 입력한 일정 값, 선택한 공유 그룹, 수정 중인 기존 일정(새 일정이면 undefined)
+// 출력값: 없음
+// 기능: 일정을 서버에 저장하고(충돌이면 최신 내용을 다시 불러옴), 알림 시각과 공유 그룹을 이어서 저장한 뒤 상세 화면으로 간다.
+async function saveEventToServer(eventData, selectedGroup, existing) {
+  const editing = Boolean(existing);
+  let saved = null;
+  let conflicted = false;
+  const stored = await runServerTask(async () => {
+    const body = serverMappers.eventToServerBody(eventData, existing);
+    saved = editing ? await api.updateEvent(existing.serverId, body) : await api.createEvent(body);
+    return true;
+  }, {
+    onError: (error) => {
+      if (error.code === "EVENT_VERSION_CONFLICT") {
+        conflicted = true;
+        state.dataStatus.error = planitApi.getErrorMessage(error);
+      } else {
+        state.eventFormError = planitApi.getErrorMessage(error);
+      }
+      return true;
+    },
+  });
+  if (conflicted) {
+    await runServerTask(() => loadEvents(existing.date));
+    state.dataStatus.error = planitApi.getErrorMessage("EVENT_VERSION_CONFLICT");
+    const latest = state.events.find((item) => item.serverId === existing.serverId && item.date === existing.date);
+    state.selectedEventId = latest?.id ?? null;
+    state.currentView = latest ? "eventDetail" : state.eventDetailReturnView;
+    renderApp();
+    return;
+  }
+  if (!stored) return;
+
+  await runServerTask(async () => {
+    try {
+      const reminderAt = serverMappers.alarmToReminderAt(saved.startsAt, eventData.alarm);
+      if (reminderAt || editing) await api.setEventSettings(saved.id, { hidden: existing?.hidden ?? false, reminderAt, personalMemo: existing?.personalMemo ?? null });
+      const wanted = selectedGroup ? [selectedGroup.id] : [];
+      const unchanged = hasSameIds(existing?.sharedTeamIds ?? [], wanted);
+      if (!saved.teamId && !unchanged) await api.setEventShares(saved.id, wanted);
+    } catch (error) {
+      state.dataStatus.error = `일정은 저장했지만 알림·공유 설정은 저장하지 못했어요. ${planitApi.getErrorMessage(error)}`;
+    }
+    const error = state.dataStatus.error;
+    await loadEvents(eventData.date);
+    state.dataStatus.error = error;
+    const [year, month, day] = eventData.date.split("-").map(Number);
+    const item = state.events.find((entry) => entry.serverId === saved.id && entry.date === eventData.date) ?? state.events.find((entry) => entry.serverId === saved.id);
+    if (!editing) state.eventDetailReturnView = state.eventReturnView;
+    state.calendarYear = year;
+    state.calendarMonth = month;
+    state.calendarSelectedDay = day;
+    state.calendarFilter = "all";
+    state.selectedEventId = item?.id ?? null;
+    state.currentView = item ? "eventDetail" : state.eventReturnView;
+  });
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 선택한 일정을 서버에서 지우고 목록으로 돌아간다. 반복 일정은 시리즈 전체가 지워진다.
+async function deleteEventOnServer() {
+  const item = state.events.find(({ id }) => id === state.selectedEventId);
+  if (!item || !canEditEvent(item)) return;
+  await runServerTask(async () => {
+    await api.deleteEvent(item.serverId);
+    state.selectedEventId = null;
+    state.eventDeleteOpen = false;
+    state.currentView = state.eventDetailReturnView;
+    await loadEvents(item.date);
+  }, {
+    onError: (error) => {
+      state.eventDeleteOpen = false;
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+}
+
+// 입력값: 공유를 바꿀 일정, 선택한 그룹 id 목록
+// 출력값: 없음
+// 기능: 일정의 공유 그룹을 서버에 통째로 저장하고 일정을 다시 불러온다.
+async function saveEventSharesToServer(item, groupIds) {
+  await runServerTask(async () => {
+    await api.setEventShares(item.serverId, groupIds);
+    state.groupShareOpen = false;
+    await loadEvents(item.date);
+  }, {
+    onError: (error) => {
+      state.groupShareOpen = false;
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+}
 
 // 입력값: 없음
 // 출력값: 없음
@@ -2663,6 +2812,8 @@ function handleInput(event) {
     state.eventDraft[input.name] = input.value;
     const submitButton = app.querySelector('.event-submit[form="event-form"]');
     if (submitButton) submitButton.disabled = !state.eventDraft.title.trim();
+    const hint = app.querySelector?.(".event-submit-hint");
+    if (hint) hint.hidden = Boolean(state.eventDraft.title.trim());
   }
   if (form.dataset.form === "candidate" && state.candidateDraft) {
     state.candidateDraft[input.name] = input.value;
@@ -2797,6 +2948,10 @@ function handleSubmit(event) {
     const editing = state.eventFormMode === "edit";
     const existing = editing ? getVisibleEvents().find(({ id }) => id === state.selectedEventId) : null;
     if (editing && !canEditEvent(existing)) return;
+    if (api) {
+      void saveEventToServer(eventData, selectedGroup, existing);
+      return;
+    }
     const oldIds = existing ? getEventGroups(existing.id).map(({ id }) => id) : [];
     let groupIds = [];
     if (selectedGroup) groupIds = oldIds[0] === selectedGroup.id ? oldIds : [selectedGroup.id];
@@ -3070,6 +3225,10 @@ function handleClick(event) {
     state.eventDeleteOpen = canEditEvent(getVisibleEvents().find(({ id }) => id === state.selectedEventId));
   }
   if (action === "cancel-delete-event") state.eventDeleteOpen = false;
+  if (action === "confirm-delete-event" && api) {
+    void deleteEventOnServer();
+    return;
+  }
   if (action === "confirm-delete-event") {
     if (!canEditEvent(getVisibleEvents().find(({ id }) => id === state.selectedEventId))) return;
     state.events = state.events.filter((item) => item.id !== state.selectedEventId);
@@ -3292,10 +3451,15 @@ function handleClick(event) {
     const item = getVisibleEvents().find(({ id }) => id === state.selectedEventId);
     const groupIds = getMyGroups().map(({ id }) => id).filter((id) => state.selectedShareGroupIds.includes(id));
     if (!canEditEvent(item) || (item.category === "그룹" && !groupIds.length)) return;
+    if (api) {
+      void saveEventSharesToServer(item, groupIds);
+      return;
+    }
     updateEventGroups(item, groupIds);
     state.groupShareOpen = false;
   }
 
+  syncEventWindow();
   renderApp();
 }
 

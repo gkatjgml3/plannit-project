@@ -6339,3 +6339,16 @@ textarea {
   width: 16px;
   height: 16px;
 }
+
+/* 저장·등록 버튼이 막힌 이유를 알려 주는 한 줄 안내 */
+.submit-hint {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.submit-hint[hidden] {
+  display: none;
+}

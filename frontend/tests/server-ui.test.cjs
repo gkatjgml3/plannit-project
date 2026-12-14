@@ -132,3 +132,96 @@ test("서버 연동 모드: 프로필 저장은 이름·학교·학년만 PUT으
   assert.deepEqual(app.calls.find(({ key }) => key === "PUT /api/users/me").body, { name: "새이름", school: "다른고", grade: "2학년" });
   assert.equal(app.evaluate("state.currentView"), "settings");
 });
+
+const rawEvent = (overrides = {}) => ({
+  id: 1, teamId: null, createdBy: 2, title: "과학 수행평가", startsAt: "2026-12-18T09:00:00+09:00", endsAt: "2026-12-18T10:00:00+09:00", timezone: "Asia/Seoul",
+  description: "보고서", location: "과학실", category: "ASSIGNMENT", allDay: false, version: 0, hidden: false, reminderAt: null, personalMemo: null,
+  checklist: [{ id: 1, content: "실험복", sortOrder: 0 }], recurrence: null, occurrenceStartsAt: null, sharedToMe: false, sharedTeamIds: [], ...overrides,
+});
+
+// 입력값: 경로 응답 덮어쓰기
+// 출력값: 로그인을 마치고 홈이 열린 서버 연동 앱
+// 기능: 일정 관련 테스트에서 반복되는 로그인과 첫 데이터 불러오기를 처리한다.
+async function createLoggedInApp(overrides = {}) {
+  const app = createServerApp({ ...loginRoutes, ...overrides });
+  app.evaluate('state.login.username = "demo"; state.login.password = "x"; state.selectedDate = "2026-12-18";');
+  app.submit("login");
+  await app.flush();
+  return app;
+}
+
+test("서버 연동 모드: 홈은 불러온 날짜 기준으로 서버 일정을 보이고 조회 기간은 기준 월 앞뒤 한 달이다", async () => {
+  const app = await createLoggedInApp({ "GET /api/events": () => ({ body: [rawEvent()] }) });
+  const listCall = app.calls.find(({ key }) => key === "GET /api/events");
+  assert.match(listCall.url, /from=2026-11-01&to=2027-01-31/u);
+  app.evaluate('state.selectedDate = "2026-12-18"; renderApp();');
+  assert.match(app.root.innerHTML, /과학 수행평가/u);
+  assert.equal(app.evaluate("getVisibleEvents()[0].preparation"), "실험복");
+});
+
+test("서버 연동 모드: 새 일정을 저장하면 서버 형식으로 보내고 알림 시각과 공유 그룹을 이어서 저장한다", async () => {
+  const created = rawEvent({ id: 5, title: "동아리 회의", category: "GROUP" });
+  const app = await createLoggedInApp({
+    "GET /api/teams": () => ({ body: [{ id: 2, name: "프로젝트팀", description: "", color: "blue", inviteCode: "PLN-AAAA1111", myRole: "OWNER" }] }),
+    "GET /api/teams/2/members": () => ({ body: [{ userId: 2, name: "김데모", role: "OWNER" }] }),
+    "POST /api/events": () => ({ status: 201, body: created }),
+    "PUT /api/events/5/settings": () => ({ body: {} }),
+    "PUT /api/events/5/shares": (body) => ({ body }),
+    "GET /api/events": () => ({ body: [created] }),
+  });
+  app.evaluate(`state.groups = [{ id: 2, name: "프로젝트팀", eventIds: [], members: [], roster: [], myRole: "OWNER" }];
+    openEventForm(null, "calendar");
+    Object.assign(state.eventDraft, { title: "동아리 회의", category: "그룹", date: "2026-12-18", start: "09:00", end: "10:00", preparation: "노트북, 필기구", alarm: "1시간 전", sharedGroupId: "2" });`);
+  app.submit("event");
+  await app.flush();
+  const post = app.calls.find(({ key }) => key === "POST /api/events").body;
+  assert.deepEqual([post.category, post.startsAt, post.endsAt, post.checklist, post.timezone], ["GROUP", "2026-12-18T09:00:00+09:00", "2026-12-18T10:00:00+09:00", ["노트북", "필기구"], "Asia/Seoul"]);
+  assert.equal(app.calls.find(({ key }) => key === "PUT /api/events/5/settings").body.reminderAt, "2026-12-17T23:00:00.000Z");
+  assert.deepEqual(app.calls.find(({ key }) => key === "PUT /api/events/5/shares").body, { teamIds: [2] });
+  assert.equal(app.evaluate("state.currentView"), "eventDetail");
+});
+
+test("서버 연동 모드: 수정 중 버전 충돌(409)이면 최신 일정을 다시 불러오고 안내한다", async () => {
+  let version = 0;
+  const app = await createLoggedInApp({
+    "GET /api/events": () => ({ body: [rawEvent({ version })] }),
+    "PUT /api/events/1": () => { version = 1; return { status: 409, body: { code: "EVENT_VERSION_CONFLICT", message: "conflict" } }; },
+  });
+  app.evaluate('state.selectedEventId = 1; openEventForm(state.events[0], "eventDetail"); state.eventDraft.title = "제목 변경";');
+  app.submit("event");
+  await app.flush();
+  assert.match(app.root.innerHTML, /다른 곳에서 먼저 바뀐 일정이에요/u);
+  assert.equal(app.evaluate("state.events[0].version"), 1);
+  assert.equal(app.evaluate("state.currentView"), "eventDetail");
+});
+
+test("서버 연동 모드: 일정을 삭제하면 DELETE를 보내고 목록으로 돌아가며, 공유받은 일정은 수정·삭제 버튼이 없다", async () => {
+  let events = [rawEvent(), rawEvent({ id: 9, title: "공유받은 일정", createdBy: 3, sharedToMe: true, sharedTeamIds: [2] })];
+  const app = await createLoggedInApp({ "GET /api/events": () => ({ body: events }), "DELETE /api/events/1": () => { events = events.slice(1); return { status: 204 }; } });
+  app.click("open-event", { eventId: "9" });
+  assert.doesNotMatch(app.root.innerHTML, /data-action="edit-event"|data-action="open-delete-event"/u);
+  app.click("open-event", { eventId: "1" });
+  assert.match(app.root.innerHTML, /data-action="edit-event"/u);
+  app.click("open-delete-event");
+  app.click("confirm-delete-event");
+  await app.flush();
+  assert.equal(app.calls.some(({ key }) => key === "DELETE /api/events/1"), true);
+  assert.equal(app.evaluate("state.events.length"), 1);
+  assert.notEqual(app.evaluate("state.currentView"), "eventDetail");
+});
+
+test("서버 연동 모드: 다른 달로 넘기면 그 달 기준으로 일정을 다시 불러온다", async () => {
+  const app = await createLoggedInApp();
+  app.click("navigate", { view: "calendar" });
+  app.click("change-month", { offset: "1" });
+  await app.flush();
+  const lists = app.calls.filter(({ key }) => key === "GET /api/events");
+  assert.match(lists.at(-1).url, /from=2026-12-01&to=2027-02-28/u);
+});
+
+test("서버 연동 모드: 제목이 비어 있으면 저장 버튼 위에 이유를 보인다", async () => {
+  const app = await createLoggedInApp();
+  app.evaluate('openEventForm(null, "calendar"); renderApp();');
+  assert.match(app.root.innerHTML, /제목을 입력하면 저장할 수 있어요/u);
+  assert.doesNotMatch(app.root.innerHTML, /event-submit-hint" hidden/u);
+});
