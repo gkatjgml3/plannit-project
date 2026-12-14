@@ -6,16 +6,15 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
 
-class TestDate extends Date {
-  constructor(...args) {
-    super(...(args.length ? args : [2026, 9, 23, 12]));
-  }
-}
-
-// 입력값: 없음
+// 입력값: 테스트에서 기기의 오늘 날짜로 사용할 연도, 월, 일과 시각
 // 출력값: 표시된 HTML, 클릭 및 입력을 재현할 도구, 분석 타이머 목록
 // 기능: 고정된 기기 날짜와 독립된 임시 저장소에서 화면 상태를 검사한다.
-function createApp() {
+function createApp(today = [2026, 9, 23, 12]) {
+  class TestDate extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : today));
+    }
+  }
   const root = { innerHTML: "", addEventListener() {} };
   const temporaryData = new Map();
   const timers = [];
@@ -335,6 +334,24 @@ test("빈 시간표에서는 첫 사진 등록을 열고 등록된 시간표는 
   assert.match(root.innerHTML, /시간표 다시 등록하기/u);
   click("close-timetable-import");
   assert.equal(evaluate("state.currentView"), "my");
+});
+
+test("시간표는 선택한 요일이나 저장된 과목색과 관계없이 기기 날짜의 열만 강조한다", () => {
+  const { root, evaluate, click } = createApp();
+  evaluate('state.timetable[0].color = "red"');
+  click("navigate", { view: "timetable" });
+  click("select-weekday", { day: "월" });
+
+  const todayHeadings = [...root.innerHTML.matchAll(/class="timetable-weekday"[^>]*data-day="([^"]+)"[^>]*aria-current="date"/gu)];
+  const todayCells = [...root.innerHTML.matchAll(/class="timetable-cell[^"]*\bis-today"[^>]*data-day="([^"]+)"/gu)];
+  assert.deepEqual(todayHeadings.map((match) => match[1]), ["금"]);
+  assert.deepEqual(todayCells.map((match) => match[1]), Array(7).fill("금"));
+  assert.match(root.innerHTML, /class="timetable-weekday"[^>]*data-day="월"[^>]*aria-pressed="true"/u);
+  assert.doesNotMatch(root.innerHTML, /class="timetable-cell[^"]*color-/u);
+
+  const weekend = createApp([2026, 9, 24, 12]);
+  weekend.click("navigate", { view: "timetable" });
+  assert.doesNotMatch(weekend.root.innerHTML, /aria-current="date"|is-today/u);
 });
 
 test("같은 요일의 방과후 수업을 여러 개 저장하고 수업별 고정시간을 표시한다", () => {
