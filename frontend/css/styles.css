@@ -6275,3 +6275,28 @@ textarea {
   inset: -15px 0;
   content: "";
 }
+
+/* 프로필 편집: 세로 flex 안에서 아바타·카드가 줄어들어 타원이 되거나 잘리지 않게 한다. */
+.profile-edit-form > * {
+  flex-shrink: 0;
+}
+
+.profile-edit-form .large-avatar {
+  aspect-ratio: 1;
+}
+
+.profile-edit-form .form-section-card {
+  height: auto;
+  overflow: visible;
+}
+
+/* 설정 프로필 카드: 이름·메일이 길어도 어절 단위로 줄바꿈한다. */
+.settings-profile-card > div {
+  min-width: 0;
+}
+
+.settings-profile-card strong,
+.settings-profile-card small {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
