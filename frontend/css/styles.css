@@ -6187,3 +6187,8 @@ textarea {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+/* + 버튼(56px)이 마지막 카드와 겹치지 않도록 스크롤 끝에 여백을 둔다. */
+.home-scroll {
+  padding-bottom: 96px;
+}
