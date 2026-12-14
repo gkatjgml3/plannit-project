@@ -2,6 +2,8 @@ package com.planit.common;
 
 import java.util.stream.Collectors;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -45,7 +47,11 @@ public class GlobalExceptionHandler {
 	}
 
 	@ExceptionHandler(MaxUploadSizeExceededException.class)
-	public ResponseEntity<ErrorResponse> handleTooLarge(MaxUploadSizeExceededException e) {
+	public ResponseEntity<ErrorResponse> handleTooLarge(MaxUploadSizeExceededException e, HttpServletRequest request) {
+		// 시간표 사진 읽기는 용량 오류도 INVALID_IMAGE(400)로 알린다.
+		if (request.getRequestURI().endsWith("/api/timetable/extract")) {
+			return badRequest("INVALID_IMAGE", "이미지는 10MB 이하만 올릴 수 있습니다.");
+		}
 		return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
 				.body(new ErrorResponse("IMAGE_TOO_LARGE", "업로드한 파일이 너무 큽니다."));
 	}

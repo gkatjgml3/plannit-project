@@ -67,7 +67,7 @@ class ApiDocsTest {
 				}
 			}
 			// 상태 1 + 인증 4 + 사용자 2 + 일정 8 + 팀 7 + 분석 5 + 알림 2 + 시간표 2
-			assertThat(operations).isEqualTo(31);
+			assertThat(operations).isEqualTo(32);
 
 			assertThat((String) JsonPath.read(json, "$.components.securitySchemes.bearerAuth.scheme")).isEqualTo("bearer");
 			// 인증 API는 토큰 없이 호출한다.

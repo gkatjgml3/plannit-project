@@ -57,6 +57,22 @@ public final class ApiExamples {
 			{"classes": [], "periodTimes": [], "lunchTime": null,
 			 "routineTimes": {"morning": null, "cleaning": null, "homeroom": null}, "updatedAt": null}""";
 
+	public static final String TIMETABLE_EXTRACT = """
+			{"classes": [{"day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "uncertain": false},
+			             {"day": "TUE", "period": 4, "title": "공통국어(손)", "teacher": "", "room": "", "uncertain": false},
+			             {"day": "WED", "period": 6, "title": "동아리·멘토링", "teacher": "", "room": "", "uncertain": false},
+			             {"day": "WED", "period": 7, "title": "동아리·멘토링", "teacher": "", "room": "", "uncertain": true}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}, {"period": 2, "start": "09:20", "end": "10:10"}],
+			 "lunchTime": {"start": "12:10", "end": "13:00"},
+			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+			                  "cleaning": null,
+			                  "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}},
+			 "warnings": ["수요일 6~7교시가 한 칸으로 합쳐져 있어요"]}""";
+	public static final String TIMETABLE_EXTRACT_NOT_A_TABLE = """
+			{"classes": [], "periodTimes": [], "lunchTime": null,
+			 "routineTimes": {"morning": null, "cleaning": null, "homeroom": null},
+			 "warnings": ["시간표가 아닌 사진으로 보여요."]}""";
+
 	// ---------- 일정 ----------
 	public static final String EVENT_REQUEST = """
 			{"title": "수학 학원", "startsAt": "2026-11-02T09:00:00+09:00", "endsAt": "2026-11-02T10:00:00+09:00",
