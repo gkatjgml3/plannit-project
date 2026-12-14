@@ -48,6 +48,10 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | `JWT_REFRESH_TOKEN_TTL` | `14d` | 리프레시 토큰 유효 시간 |
 | `CORS_ALLOWED_ORIGINS` | 운영·dev: 비어 있음(허용 안 함) / local: `http://localhost:4173,http://127.0.0.1:4173` | 브라우저에서 `/api/**`·`/health`를 호출할 수 있는 주소(쉼표로 구분) |
 | `AI_ANALYZER` | 운영·dev: `fake` / local: `auto` | 사용할 AI 분석기: `fake`(개발·테스트용), `gemini`, `auto`(키가 있으면 `gemini`, 없으면 `fake`) |
+| `AI_DAILY_LIMIT_PER_USER` | 운영·dev: `10` / local: `0` | 사용자 한 명이 하루에 쓸 수 있는 사진 분석 횟수(일정 사진 분석 + 시간표 사진 읽기 합산). `0`이면 제한 없음. 넘으면 `429 AI_DAILY_LIMIT_REACHED` |
+| `AI_DAILY_LIMIT_TOTAL` | 운영·dev: `200` / local: `0` | 모든 사용자를 합친 하루 사진 분석 횟수 상한. `0`이면 제한 없음 |
+| `PORT` | `8080` | 서버가 뜰 포트. Render 같은 호스팅이 정해 줌 |
+| `JAVA_TOOL_OPTIONS` | Docker 이미지: `-XX:MaxRAMPercentage=65 -XX:+UseSerialGC -Xss512k` | JVM 옵션. 메모리 512MB 무료 호스팅에 맞춘 기본값이며 환경변수로 덮어씀 |
 | `DEMO_DATA_ENABLED` | local: `true` / 그 밖: 동작 안 함 | local 프로필에서 시작할 때 데모 데이터를 만든다. 끄려면 `false` |
 | `GEMINI_API_KEY` | 없음 | Gemini 키(보조 방법). 키 파일(`~/.planit/gemini.local.properties`의 `planit.ai.gemini.api-key`)이 없거나 비어 있을 때 쓴다. `AI_ANALYZER=gemini`인데 둘 다 없으면 서버가 시작되지 않음 |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | 사용할 Gemini 모델(키 파일의 `planit.ai.gemini.model`로도 바꿀 수 있음) |
@@ -330,6 +334,65 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 - 그룹 `2학년 3반 프로젝트팀`(파랑): demo가 팀장, friend가 초대 코드로 참여. demo의 "팀 프로젝트 발표 준비"(12/18)가 이 그룹에 공유되어 friend에게 읽기 전용으로 보이고, friend가 만든 그룹 일정 "팀 스터디 모임"(12/20)이 있습니다.
 - demo의 시간표: 프론트 `state.timetable` 예시와 같은 33개 수업, 교시 시간(방과후 8교시 포함), 점심시간, 조회·청소·종례.
 
+## 클라우드 배포 (Render, Docker)
+
+백엔드를 Render의 Docker 웹 서비스로 올리는 방법입니다. 무료 호스팅 기준이며 조건은 바뀔 수 있습니다(메모리 512MB, CPU 0.1, 15분 유휴 뒤 잠듦, 재배포하면 파일 시스템 초기화).
+
+### 운영(기본) 프로필의 모습
+
+- 배포한 서버는 `SPRING_PROFILES_ACTIVE`를 정하지 않은 **운영(기본) 프로필**로 뜹니다. 이 프로필에서는 **Swagger 문서(`/swagger-ui`, `/v3/api-docs`)와 데모 데이터가 꺼져 있고**(문서 주소는 404, 데모 계정은 만들어지지 않음), 가짜 분석기(`fake`)가 기본입니다.
+- 필요한 환경변수: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`은 **없으면 서버가 시작되지 않습니다**(위 환경변수 표 참고). `CORS_ALLOWED_ORIGINS`는 비어 있으면 아무 브라우저도 허용하지 않으므로 프론트 주소를 꼭 넣으세요.
+- **`/health`**: 로그인 없이 `GET /health`로 호출할 수 있고, DB에 `select 1`을 보내 `{"status":"UP","db":"UP"}`(200)을 돌려줍니다. DB에 닿지 못하면 `{"status":"DOWN","db":"DOWN"}`(503)입니다.
+
+### 올리는 순서
+
+1. **DB 만들기**: Render에서 PostgreSQL을 만듭니다(무료는 **30일 뒤 만료**되어 지워집니다. 오래 쓸 거라면 만료 전에 유료로 바꾸거나 데이터를 옮기세요). 웹 서비스와 **같은 지역**에 만들고, 서비스에서는 **내부 주소(Internal)** 로 접속합니다. 만든 뒤 화면의 호스트·데이터베이스 이름·사용자·비밀번호를 메모합니다.
+2. **웹 서비스 만들기**: New → Web Service에서 이 저장소를 고르고 Language는 **Docker**, **Root Directory는 `backend`**(`backend/Dockerfile`을 쓰게 됨), Instance는 Free를 고릅니다. 브랜치는 배포할 브랜치(예: main)로 합니다.
+3. **환경변수 넣기**(웹 서비스의 Environment). 값은 **호스팅 콘솔에만** 입력하고 저장소·문서·코드에는 넣지 않습니다.
+
+| 이름 | 값 |
+| --- | --- |
+| `DB_URL` | `jdbc:postgresql://<내부 호스트>:5432/<데이터베이스>` (아래 설명 참고) |
+| `DB_USERNAME` | DB 사용자 |
+| `DB_PASSWORD` | DB 비밀번호 |
+| `JWT_SECRET` | 32바이트 이상의 임의 문자열(직접 만들어 넣기) |
+| `CORS_ALLOWED_ORIGINS` | 프론트 주소. GitHub Pages라면 사이트 주소의 origin(경로 없이, 예: `https://<계정>.github.io`) |
+| `AI_ANALYZER` | 실제 Gemini를 쓰려면 `gemini`(키가 있을 때 `auto`도 `gemini`가 됨), 아니면 비워 두면 `fake` |
+| `GEMINI_API_KEY` | 발급받은 Gemini 키. **이 콘솔에만 입력**하고 저장소에는 절대 넣지 마세요(저장소는 공개입니다) |
+| `AI_DAILY_LIMIT_PER_USER`, `AI_DAILY_LIMIT_TOTAL` | 필요할 때만(기본 10, 200) |
+
+`PORT`는 Render가 알아서 넣어 주므로 설정하지 않습니다. 이미지가 `JAVA_TOOL_OPTIONS`를 이미 가지고 있어 메모리 512MB에 맞게 뜨며, 바꾸려면 같은 이름의 환경변수를 넣으세요.
+
+4. **헬스 체크**: Settings → Health Check Path를 **`/health`** 로 둡니다.
+5. 배포(Deploy)가 끝나면 로그에 Flyway가 마이그레이션을 적용하고 `Started PlanitApplication`이 나오는지 확인하고, `https://<서비스 주소>/health`를 열어 봅니다.
+
+### DB 주소(`DB_URL`) 만들기
+
+JDBC 주소는 `jdbc:postgresql://호스트:5432/데이터베이스` 형태입니다. Render의 내부 접속 주소가 `postgres://사용자:비밀번호@호스트/데이터베이스`로 보이면 **호스트와 데이터베이스 이름만** 가져와 위 형태로 바꾸고, 사용자·비밀번호는 `DB_USERNAME`, `DB_PASSWORD`에 따로 넣습니다(주소에 사용자·비밀번호를 넣지 않습니다). 같은 지역의 내부 주소로 접속할 때는 보통 SSL 설정이 필요 없습니다. 서버 로그에 SSL 관련 연결 오류가 나면(또는 외부 주소로 접속할 때) 끝에 `?sslmode=require`를 붙입니다. 예: `jdbc:postgresql://호스트:5432/데이터베이스?sslmode=require`
+
+### 하루 사진 분석 횟수 제한
+
+누구나 가입해서 사진을 올릴 수 있으므로 Gemini 무료 한도를 지키려고 하루 횟수를 제한합니다.
+
+- **센 것**: 일정 사진 분석(`POST /api/analyses`)과 실패한 분석 다시 시도(`POST /api/analyses/{id}/retry`), 시간표 사진 읽기(`POST /api/timetable/extract`)를 **합쳐서** 셉니다. 다시 시도도 AI를 또 부르므로 센다. 이미지 검사(형식·크기)를 통과하지 못한 요청과 조회는 세지 않습니다. 가짜 분석기(`fake`)에서도 똑같이 셉니다.
+- **한도**: 사용자별(`AI_DAILY_LIMIT_PER_USER`, 기본 10회)과 전체(`AI_DAILY_LIMIT_TOTAL`, 기본 200회) 두 가지를 함께 지킵니다. `0`이면 그 한도는 없습니다(횟수는 계속 기록). local 프로필의 기본값은 둘 다 `0`입니다.
+- **넘으면** `429 AI_DAILY_LIMIT_REACHED`와 한국어 안내 메시지를 돌려줍니다.
+- **날짜 경계**는 한국 시간(Asia/Seoul) 자정이며, 횟수는 DB(`ai_usage`, `ai_usage_total`)에 기록되어 서버를 다시 시작해도 유지됩니다.
+- **하지 않은 것**: 가입 남용 방지(여러 계정을 만들어 한도를 피하는 것, 이메일 인증, 가입 속도 제한)는 **이번에 하지 않았습니다.** 계정을 여러 개 만들면 사용자별 한도는 피할 수 있고, 전체 한도(`AI_DAILY_LIMIT_TOTAL`)만 마지막 방어선으로 남습니다.
+
+### 알아 둘 점
+
+- **잠들었다 깨어남**: 무료 웹 서비스는 15분 동안 요청이 없으면 잠들고, 다음 요청 때 깨어나며 **최대 1분** 걸립니다. 그동안 프론트의 첫 요청이 느리거나 실패할 수 있으니 시연 전에 `/health`를 한 번 열어 깨워 두세요.
+- **파일은 재배포하면 사라집니다.** 업로드한 이미지는 서버 폴더(`data/images`)에 두므로 재배포·재시작 뒤에는 아직 분석 중이거나 확정하지 않은 이미지가 없어질 수 있습니다(그 분석을 다시 시도하면 `IMAGE_MISSING`으로 실패하고 새로 올려야 함). 일정·시간표 같은 데이터는 DB에 있어 유지됩니다.
+- 알림 발송기는 로그로만 기록하는 개발용(`log`)이라 실제 알림은 나가지 않습니다.
+
+### 문제 해결
+
+- **PostgreSQL 18 호환은 확정하지 못했습니다.** Render 무료 DB는 PostgreSQL 18인데, 이 프로젝트의 Flyway(12.4.0)와 PostgreSQL 드라이버(42.7.14)가 18에서 동작한다는 것을 공식 문서로 확인하지 못했습니다(개발·테스트는 PostgreSQL 16과 H2에서만 해 봤습니다). 처음 배포한 뒤 **로그에서 Flyway 마이그레이션이 V1~V14까지 성공했는지, `Started PlanitApplication`이 나오는지, `/health`가 `UP`인지** 확인하세요. Flyway나 DB 연결 오류로 서버가 시작되지 않으면 DB를 **PostgreSQL 16으로 새로 만들어**(Render에서 DB 생성 때 버전 선택) `DB_URL`을 바꾸세요.
+- `JWT_SECRET`이 없거나 짧으면, 또는 `DB_URL` 등이 비어 있으면 서버가 시작되지 않습니다. 로그의 첫 오류를 확인하세요.
+- 브라우저에서 CORS 오류가 나면 `CORS_ALLOWED_ORIGINS`가 프론트 주소의 origin(경로 없이 `https://…`)과 정확히 같은지 확인하세요.
+- `AI_ANALYZER=gemini`인데 키가 없으면 서버가 시작되지 않습니다. 키가 없으면 `AI_ANALYZER`를 비워 두세요(가짜 분석기).
+
 ## Flyway 마이그레이션 기록
 
 | 버전 | 파일 | 내용 |
@@ -347,8 +410,9 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | V11 | `V11__event_shares.sql` | 일정 공유 연결 테이블 `event_shares(event_id, team_id)` 생성 |
 | V12 | `V12__timetable.sql` | 사용자별 시간표 `timetables` 생성 |
 | V13 | `V13__username_and_profile.sql` | `users`에 `username`(고유, null 허용), `school`, `grade` 추가 |
+| V14 | `V14__ai_daily_usage.sql` | 하루 사진 분석 횟수 `ai_usage`(사용자·날짜별), `ai_usage_total`(날짜별) 생성 |
 
-빈 DB와 V2까지 적용된 DB 모두에서 V13까지 적용되는 것을 확인했습니다.
+빈 DB와 V2까지 적용된 DB 모두에서 V13까지 적용되는 것을 확인했습니다. V14는 테스트(H2)에서 적용을 확인했고 PostgreSQL에서는 서버를 올릴 때 처음 적용됩니다.
 
 ## 남은 작업
 
