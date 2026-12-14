@@ -3072,12 +3072,6 @@ textarea {
   letter-spacing: -0.035em;
 }
 
-.signup-intro p {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 14px;
-}
-
 .auth-back {
   display: grid;
   width: 44px;

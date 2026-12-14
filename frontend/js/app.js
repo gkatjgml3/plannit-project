@@ -347,7 +347,7 @@ function renderSignup() {
         <button class="back-button" type="button" data-action="back-login" aria-label="로그인으로 돌아가기">${icon("back")}</button>
         <h1>회원가입</h1><span></span>
       </header>
-      <div class="signup-intro"><h2>가입 정보를 입력해 주세요</h2><p>고등학생 기준으로 시작해요</p></div>
+      <div class="signup-intro"><h2>가입 정보를 입력해 주세요</h2></div>
       <form class="auth-form" data-form="signup" novalidate>
         ${renderAccountFields(state.signup)}
         ${renderAccountPassword("signup")}

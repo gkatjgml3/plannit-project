@@ -70,6 +70,7 @@ test("회원가입에서 세 항목을 확인하고 약관 동의 후 아이디�
   const fields = [...root.innerHTML.matchAll(/<input\b[^>]*\bname="([^"]+)"/gu)].map((match) => match[1]);
   assert.deepEqual(fields, ["username", "email", "password"]);
   assert.doesNotMatch(root.innerHTML, /학교|학년|비밀번호 확인/u);
+  assert.doesNotMatch(root.innerHTML, /고등학생 기준/u);
   evaluate('state.signup = { username: "reader", email: "invalid-address", password: "sample123" }');
   submit("signup");
   assert.equal(evaluate("state.currentView"), "signup");
