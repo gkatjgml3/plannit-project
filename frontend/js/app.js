@@ -780,6 +780,7 @@ function renderTimetableClasses(isEmpty, todayWeekday) {
 function renderTimetable() {
   const isEmpty = !state.timetable.length;
   const todayWeekday = timetableWeekdays[new Date().getDay() - 1];
+  const menuOpen = state.addMenuOpen;
   const school = [state.profile.school, state.profile.grade].filter(Boolean).join(" · ");
   return `
     <section class="screen timetable-screen">
@@ -798,7 +799,15 @@ function renderTimetable() {
           <button class="timetable-photo-button" type="button" data-action="open-timetable-import">${icon("image")}사진으로 시간표 가져오기</button>
         </section>` : renderAfterSchool(todayWeekday)}
       </div>
-      ${renderBottomNav("timetable")}
+      <div ${menuOpen || state.classEditorOpen ? "inert" : ""}>${renderBottomNav("timetable")}</div>
+      ${menuOpen ? '<div class="sheet-scrim home-menu-shade" data-action="toggle-add-menu"></div>' : ""}
+      <div class="home-add-menu timetable-add-menu">
+        <div class="home-add-options" id="timetable-add-options" role="group" aria-label="수업 추가 방법" ${menuOpen ? "" : "hidden"}>
+          <button type="button" data-action="open-timetable-import">${icon("image")}사진으로 추가</button>
+          <button type="button" data-action="add-class">${icon("pencil")}직접 입력</button>
+        </div>
+        <button class="home-add-button" type="button" data-action="toggle-add-menu" aria-label="${menuOpen ? "수업 추가 메뉴 닫기" : "수업 추가"}" aria-controls="timetable-add-options" aria-expanded="${menuOpen}">${icon(menuOpen ? "close" : "plus")}</button>
+      </div>
       ${renderClassEditor()}
     </section>`;
 }
@@ -2611,6 +2620,7 @@ function handleClick(event) {
   }
   if (action === "open-timetable-import") {
     const returnView = state.currentView === "my" ? "my" : "timetable";
+    state.addMenuOpen = false;
     state.timetableImport = { returnView, stage: "choose", previewUrl: "", fileName: "", candidates: [], replaceExisting: false, error: "", controller: null };
     state.timetableImportNotice = "";
     state.currentView = "timetableImport";
@@ -2727,7 +2737,10 @@ function handleClick(event) {
       state.currentView = "timetable";
     }
   }
-  if (action === "add-class") openClassEditor();
+  if (action === "add-class") {
+    state.addMenuOpen = false;
+    openClassEditor();
+  }
   if (action === "add-class-for-slot") {
     state.selectedWeekday = target.dataset.day;
     openClassEditor(null, Number(target.dataset.period));

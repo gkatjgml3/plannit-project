@@ -502,3 +502,25 @@ test("알림은 항목을 눌러 읽음 처리하고 모두 읽음으로 한 번
   assert.equal(unreadCount(), 0);
   assert.match(root.innerHTML, /data-action="mark-all-read" disabled/u);
 });
+
+test("시간표의 + 버튼은 사진으로 추가와 직접 입력 메뉴를 열고 각각의 화면으로 이동한다", () => {
+  const { root, evaluate, click } = createApp();
+  evaluate(`state.timetable.push({ id: 9, day: "월", period: 1, title: "국어", color: "pink" })`);
+  click("navigate", { view: "timetable" });
+  assert.match(root.innerHTML, /id="timetable-add-options"[^>]* hidden/u);
+  click("toggle-add-menu");
+  assert.doesNotMatch(root.innerHTML, /id="timetable-add-options"[^>]* hidden/u);
+  assert.match(root.innerHTML, /사진으로 추가/u);
+
+  click("open-timetable-import");
+  assert.equal(evaluate("state.currentView"), "timetableImport");
+  assert.equal(evaluate("state.addMenuOpen"), false);
+  click("close-timetable-import");
+  assert.equal(evaluate("state.currentView"), "timetable");
+  assert.match(root.innerHTML, /id="timetable-add-options"[^>]* hidden/u);
+
+  click("toggle-add-menu");
+  click("add-class");
+  assert.equal(evaluate("state.classEditorOpen"), true);
+  assert.equal(evaluate("state.addMenuOpen"), false);
+});

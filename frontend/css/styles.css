@@ -2675,7 +2675,7 @@ svg {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--page-gutter) 30px;
+  padding: 0 var(--page-gutter) 96px;
 }
 
 .timetable-grid {
