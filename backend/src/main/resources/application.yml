@@ -37,6 +37,11 @@ planit:
   ai:
     # 사용할 ScheduleAnalyzer 구현. 지금은 fake(개발·테스트용 가짜 분석기)만 있다.
     analyzer: ${AI_ANALYZER:fake}
+    gemini:
+      # AI_ANALYZER=gemini일 때만 쓴다. 키가 없으면 서버가 시작되지 않는다(키는 환경변수로만 받는다).
+      api-key: ${GEMINI_API_KEY:}
+      model: ${GEMINI_MODEL:gemini-3.8-flash}
+      timeout: ${GEMINI_TIMEOUT:30s}
     fake:
       # 가짜 분석기 확인용: 분석마다 기다릴 시간, 처음 N번 실패시키기
       delay: ${AI_FAKE_DELAY:0s}
