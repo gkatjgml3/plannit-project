@@ -68,7 +68,7 @@ node --test frontend/tests/ui.test.cjs frontend/tests/timetable-ocr.test.cjs
 
 ## 관련 문서
 
-[제품 기준서](PLANNIT_CODEX_SPEC.md) · [개발 지침](AGENTS.md) · [팀 문서 운영](docs/planning/notion-guide.md)
+[팀 문서 운영](docs/planning/notion-guide.md)
 
 <details>
 <summary>개발 일정</summary>
