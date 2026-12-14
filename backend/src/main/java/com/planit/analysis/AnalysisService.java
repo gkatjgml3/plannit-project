@@ -17,6 +17,7 @@ import com.planit.analysis.AnalysisDtos.CandidateUpdateRequest;
 import com.planit.analysis.AnalysisDtos.ConfirmResponse;
 import com.planit.analysis.storage.ImageStorage;
 import com.planit.common.ApiException;
+import com.planit.ratelimit.AiUsageLimiter;
 import com.planit.event.EventDtos.RecurrenceRequest;
 import com.planit.event.EventService;
 import com.planit.event.EventService.NewEventData;
@@ -49,11 +50,12 @@ public class AnalysisService {
 	private final AnalysisWorker worker;
 	private final TransactionTemplate tx;
 	private final ImageRetentionService imageRetention;
+	private final AiUsageLimiter usageLimiter;
 	private final long maxImageBytes;
 
 	public AnalysisService(ImageAnalysisRepository analyses, AnalysisCandidateRepository candidates,
 			EventService eventService, TeamService teamService, ImageStorage storage, AnalysisWorker worker,
-			PlatformTransactionManager transactionManager, ImageRetentionService imageRetention,
+			PlatformTransactionManager transactionManager, ImageRetentionService imageRetention, AiUsageLimiter usageLimiter,
 			@Value("${planit.analysis.max-image-bytes:10485760}") long maxImageBytes) {
 		this.analyses = analyses;
 		this.candidates = candidates;
@@ -63,6 +65,7 @@ public class AnalysisService {
 		this.worker = worker;
 		this.tx = new TransactionTemplate(transactionManager);
 		this.imageRetention = imageRetention;
+		this.usageLimiter = usageLimiter;
 		this.maxImageBytes = maxImageBytes;
 	}
 
@@ -87,6 +90,8 @@ public class AnalysisService {
 		}
 		String contentType = ImageTypes.detect(image).orElseThrow(() -> ApiException
 				.badRequest("UNSUPPORTED_IMAGE_TYPE", "JPEG, PNG, WEBP 이미지만 올릴 수 있습니다."));
+		// 이미지 검사를 통과한 요청만 하루 사진 분석 횟수로 센다. 한도를 넘으면 429 AI_DAILY_LIMIT_REACHED.
+		usageLimiter.acquire(userId);
 
 		String imageKey = storage.store(image, contentType);
 		ImageAnalysis analysis = analyses
@@ -217,6 +222,8 @@ public class AnalysisService {
 		if (analysis.getAttemptCount() >= MAX_ATTEMPTS) {
 			throw ApiException.conflict("RETRY_LIMIT_EXCEEDED", "재시도 횟수를 모두 사용했습니다. 이미지를 새로 올려 주세요.");
 		}
+		// 다시 분석하면 AI를 또 부르므로 하루 횟수로 센다.
+		usageLimiter.acquire(userId);
 		tx.executeWithoutResult(status -> {
 			ImageAnalysis current = analyses.findById(analysisId).orElseThrow();
 			if (current.getStatus() != AnalysisStatus.FAILED) {

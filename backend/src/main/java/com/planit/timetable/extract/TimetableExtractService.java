@@ -11,6 +11,7 @@ import java.util.Set;
 import com.planit.analysis.ImageTypes;
 import com.planit.analysis.analyzer.ScheduleAnalysisException;
 import com.planit.common.ApiException;
+import com.planit.ratelimit.AiUsageLimiter;
 import com.planit.timetable.extract.TimetableDraft.ClassDraft;
 import com.planit.timetable.extract.TimetableDraft.PeriodDraft;
 import com.planit.timetable.extract.TimetableDraft.RangeDraft;
@@ -41,20 +42,23 @@ public class TimetableExtractService {
 
 	private final TimetableImageAnalyzer analyzer;
 	private final long maxImageBytes;
+	private final AiUsageLimiter usageLimiter;
 
-	public TimetableExtractService(TimetableImageAnalyzer analyzer,
+	public TimetableExtractService(TimetableImageAnalyzer analyzer, AiUsageLimiter usageLimiter,
 			@Value("${planit.analysis.max-image-bytes:10485760}") long maxImageBytes) {
 		this.analyzer = analyzer;
+		this.usageLimiter = usageLimiter;
 		this.maxImageBytes = maxImageBytes;
 	}
 
 	/**
-	 * 입력값: 이미지 바이트(없으면 null)
+	 * 입력값: 요청한 사용자 id, 이미지 바이트(없으면 null)
 	 * 출력값: 읽은 시간표(수업·교시 시간·점심·조회/청소/종례·경고)
 	 * 기능: 형식(JPEG·PNG·WEBP)과 크기(10MB)를 검사하고 분석한 뒤 결과를 검증한다.
-	 * 오류: 400 INVALID_IMAGE, 504 AI_TIMEOUT, 502 AI_PROVIDER_ERROR, 502 AI_INVALID_RESPONSE
+	 * 형식·크기 검사를 통과하면 하루 사진 분석 횟수(일정 사진 분석과 합산)를 1 센다.
+	 * 오류: 400 INVALID_IMAGE, 429 AI_DAILY_LIMIT_REACHED, 504 AI_TIMEOUT, 502 AI_PROVIDER_ERROR, 502 AI_INVALID_RESPONSE
 	 */
-	public ExtractResponse extract(byte[] image) {
+	public ExtractResponse extract(Long userId, byte[] image) {
 		if (image == null || image.length == 0) {
 			throw invalidImage("이미지 파일이 비어 있거나 없습니다.");
 		}
@@ -62,6 +66,7 @@ public class TimetableExtractService {
 			throw invalidImage("이미지는 " + (maxImageBytes / (1024 * 1024)) + "MB 이하만 올릴 수 있습니다.");
 		}
 		String contentType = ImageTypes.detect(image).orElseThrow(() -> invalidImage("JPEG, PNG, WEBP 이미지만 올릴 수 있습니다."));
+		usageLimiter.acquire(userId);
 		TimetableDraft draft;
 		try {
 			draft = analyzer.analyze(image, contentType);

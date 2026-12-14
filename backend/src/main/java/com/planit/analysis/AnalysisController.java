@@ -59,7 +59,7 @@ public class AnalysisController {
 	@Operation(summary = "분석 요청(이미지 업로드)", description = "JPEG·PNG·WEBP, 10MB 이하. 바로 202와 pending 상태를 돌려주고 "
 			+ "분석은 따로 실행된다. GET /api/analyses/{id}로 상태를 확인한다. teamId를 주면 확정한 일정이 그 팀의 일정이 된다(팀원만).\n\n"
 			+ "오류: 400 IMAGE_EMPTY, 400 UNSUPPORTED_IMAGE_TYPE, 400 INVALID_TIMEZONE, 400 INVALID_PARAMETER(image 없음), "
-			+ "403 NOT_TEAM_MEMBER, 413 IMAGE_TOO_LARGE")
+			+ "403 NOT_TEAM_MEMBER, 413 IMAGE_TOO_LARGE, 429 AI_DAILY_LIMIT_REACHED(하루 사진 분석 횟수 초과, 시간표 사진 읽기와 합산)")
 	@ApiResponse(responseCode = "202", content = @Content(examples = @ExampleObject(value = ApiExamples.ANALYSIS_PENDING)))
 	@ApiResponse(responseCode = "400", content = @Content(examples = @ExampleObject(value = """
 			{"code": "UNSUPPORTED_IMAGE_TYPE", "message": "JPEG, PNG, WEBP 이미지만 올릴 수 있습니다."}""")))
@@ -125,7 +125,7 @@ public class AnalysisController {
 	/** 입력값: 분석 id / 출력값: 202와 다시 대기 상태가 된 분석 / 기능: 실패한 분석을 다시 시도한다. */
 	@PostMapping("/{id}/retry")
 	@Operation(summary = "실패한 분석 재시도", description = "failed 상태만 다시 대기(pending)로 돌려 실행기에 넘긴다. 최대 5번 시도.\n\n"
-			+ "오류: 404 ANALYSIS_NOT_FOUND, 409 ANALYSIS_NOT_FAILED, 409 RETRY_LIMIT_EXCEEDED, 409 IMAGE_DELETED")
+			+ "오류: 404 ANALYSIS_NOT_FOUND, 409 ANALYSIS_NOT_FAILED, 409 RETRY_LIMIT_EXCEEDED, 409 IMAGE_DELETED, 429 AI_DAILY_LIMIT_REACHED(다시 분석도 하루 횟수로 센다)")
 	@ApiResponse(responseCode = "202", content = @Content(examples = @ExampleObject(value = ApiExamples.ANALYSIS_PENDING)))
 	public ResponseEntity<AnalysisResponse> retry(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
 		return ResponseEntity.accepted().body(analysisService.retry(CurrentUser.id(jwt), id));

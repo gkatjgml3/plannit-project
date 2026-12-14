@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 
 import com.planit.common.ApiException;
 import com.planit.common.ApiExamples;
+import com.planit.common.CurrentUser;
 import com.planit.timetable.extract.TimetableExtractDtos.ExtractResponse;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,6 +16,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import org.springframework.http.MediaType;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -43,7 +46,8 @@ public class TimetableExtractController {
 			+ "day는 MON~FRI, period는 1~10. 비어 있는 칸은 classes에 없다. 읽지 못한 값은 비우거나 uncertain=true로 표시한다. "
 			+ "여러 교시에 걸친 병합 칸은 걸친 교시마다 같은 title로 한 항목씩 들어 있고 warnings로 알린다. 같은 요일·교시 중복은 앞의 것만 남는다. "
 			+ "제목이 50자를 넘으면 자르지 않고 uncertain=true로 표시한다. 표가 아니거나 아무것도 못 읽으면 200으로 classes=[]와 warnings 안내를 돌려준다.\n\n"
-			+ "오류: 400 INVALID_IMAGE(없음·형식·용량), 504 AI_TIMEOUT, 502 AI_PROVIDER_ERROR, 502 AI_INVALID_RESPONSE")
+			+ "일정 사진 분석과 합쳐 사용자별·전체 하루 횟수 제한이 있다.\n\n"
+			+ "오류: 400 INVALID_IMAGE(없음·형식·용량), 429 AI_DAILY_LIMIT_REACHED, 504 AI_TIMEOUT, 502 AI_PROVIDER_ERROR, 502 AI_INVALID_RESPONSE")
 	@ApiResponse(responseCode = "200", content = @Content(examples = {
 			@ExampleObject(name = "읽은 시간표", value = ApiExamples.TIMETABLE_EXTRACT),
 			@ExampleObject(name = "표가 아닌 사진", value = ApiExamples.TIMETABLE_EXTRACT_NOT_A_TABLE) }))
@@ -53,12 +57,12 @@ public class TimetableExtractController {
 			{"code": "AI_TIMEOUT", "message": "AI 분석 시간이 초과되었습니다. 다시 시도하세요."}""")))
 	@ApiResponse(responseCode = "502", content = @Content(examples = @ExampleObject(value = """
 			{"code": "AI_PROVIDER_ERROR", "message": "AI 분석에 실패했습니다. 잠시 후 다시 시도하세요."}""")))
-	public ExtractResponse extract(@Parameter(description = "시간표 사진 파일") @RequestPart(name = "image", required = false) MultipartFile image) {
+	public ExtractResponse extract(@AuthenticationPrincipal Jwt jwt, @Parameter(description = "시간표 사진 파일") @RequestPart(name = "image", required = false) MultipartFile image) {
 		if (image == null) {
 			throw ApiException.badRequest("INVALID_IMAGE", "image 파일을 보내 주세요.");
 		}
 		try {
-			return extractService.extract(image.getBytes());
+			return extractService.extract(CurrentUser.id(jwt), image.getBytes());
 		}
 		catch (IOException e) {
 			throw new UncheckedIOException("업로드한 이미지를 읽지 못했습니다.", e);

@@ -135,11 +135,11 @@ class TimetableExtractTest {
 	private TimetableExtractService service(Duration timeout, long maxBytes) {
 		GeminiProperties properties = new GeminiProperties(SECRET_KEY, "gemini-3.5-flash-lite", timeout,
 				"http://127.0.0.1:" + server.getAddress().getPort(), null);
-		return new TimetableExtractService(new GeminiTimetableAnalyzer(properties), maxBytes);
+		return new TimetableExtractService(new GeminiTimetableAnalyzer(properties), userId -> { }, maxBytes);
 	}
 
 	private ExtractResponse extract() {
-		return service(Duration.ofSeconds(5), 10 * 1024 * 1024).extract(IMAGE);
+		return service(Duration.ofSeconds(5), 10 * 1024 * 1024).extract(1L, IMAGE);
 	}
 
 	/** 모델이 낸 JSON 문자열을 Interactions 응답 봉투에 담는다. */
@@ -344,17 +344,17 @@ class TimetableExtractTest {
 	void slowResponseIsTimeout() {
 		respond(answerJson());
 		serverDelay = Duration.ofSeconds(2);
-		assertApiError(() -> service(Duration.ofMillis(300), 1024 * 1024).extract(IMAGE), HttpStatus.GATEWAY_TIMEOUT, "AI_TIMEOUT");
+		assertApiError(() -> service(Duration.ofMillis(300), 1024 * 1024).extract(1L, IMAGE), HttpStatus.GATEWAY_TIMEOUT, "AI_TIMEOUT");
 	}
 
 	@Test
 	void badImagesAreRejectedBeforeCallingGemini() {
 		respond(answerJson());
 		TimetableExtractService service = service(Duration.ofSeconds(5), 20);
-		assertApiError(() -> service.extract(null), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
-		assertApiError(() -> service.extract(new byte[0]), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
-		assertApiError(() -> service.extract("텍스트 파일입니다".getBytes(StandardCharsets.UTF_8)), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
-		assertApiError(() -> service.extract(new byte[21]), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
+		assertApiError(() -> service.extract(1L, null), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
+		assertApiError(() -> service.extract(1L, new byte[0]), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
+		assertApiError(() -> service.extract(1L, "텍스트 파일입니다".getBytes(StandardCharsets.UTF_8)), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
+		assertApiError(() -> service.extract(1L, new byte[21]), HttpStatus.BAD_REQUEST, "INVALID_IMAGE");
 		// 가짜 서버에는 한 번도 요청이 가지 않았다.
 		assertThat(lastBody.get()).isNull();
 	}
@@ -365,9 +365,9 @@ class TimetableExtractTest {
 		TimetableExtractService service = service(Duration.ofSeconds(5), 1024);
 		byte[] jpeg = { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 0 };
 		byte[] webp = "RIFF....WEBPVP8 ".getBytes(StandardCharsets.US_ASCII);
-		assertThat(service.extract(jpeg).classes()).hasSize(33);
+		assertThat(service.extract(1L, jpeg).classes()).hasSize(33);
 		assertThat(lastBody.get()).contains("image/jpeg");
-		assertThat(service.extract(webp).classes()).hasSize(33);
+		assertThat(service.extract(1L, webp).classes()).hasSize(33);
 		assertThat(lastBody.get()).contains("image/webp");
 	}
 
@@ -378,8 +378,8 @@ class TimetableExtractTest {
 	static class ScanConfig {
 
 		@Bean
-		TimetableExtractService extractService(com.planit.timetable.extract.TimetableImageAnalyzer analyzer) {
-			return new TimetableExtractService(analyzer, 1024);
+		com.planit.ratelimit.AiUsageLimiter noLimit() {
+			return userId -> { };
 		}
 
 	}

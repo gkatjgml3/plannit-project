@@ -8,6 +8,9 @@ planit:
   ai:
     # 테스트는 개발 컴퓨터의 키와 상관없이 항상 가짜 분석기를 쓴다.
     analyzer: fake
+    # 테스트끼리 횟수가 섞이지 않게 기본은 제한 없음. 한도 테스트는 자기 설정으로 따로 켠다.
+    daily-limit-per-user: 0
+    daily-limit-total: 0
   cors:
     allowed-origins: http://localhost:4173
   jwt:

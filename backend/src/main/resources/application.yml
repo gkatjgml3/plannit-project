@@ -44,6 +44,10 @@ planit:
   ai:
     # 사용할 ScheduleAnalyzer 구현: fake(개발·테스트용), gemini, auto(키가 있으면 gemini, 없으면 fake. local 프로필 기본값).
     analyzer: ${AI_ANALYZER:fake}
+    # 사진 분석(일정 사진 분석 + 시간표 사진 읽기)의 하루 횟수 제한(Asia/Seoul 날짜 기준). 0이면 제한 없음.
+    # 사용자별 한도와 전체 한도를 함께 지키며, 넘으면 429 AI_DAILY_LIMIT_REACHED.
+    daily-limit-per-user: ${AI_DAILY_LIMIT_PER_USER:10}
+    daily-limit-total: ${AI_DAILY_LIMIT_TOTAL:200}
     gemini:
       # 키는 여기에 쓰지 않는다. api-key는 키 파일(~/.planit/gemini.local.properties)의 planit.ai.gemini.api-key가 채우고,
       # 파일에 없거나 비어 있으면 환경변수 GEMINI_API_KEY(env-api-key)를 쓴다.
