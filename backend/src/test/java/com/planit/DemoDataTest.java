@@ -39,7 +39,10 @@ class DemoDataTest {
 	/** local 프로필이어도 설정이 꺼져 있으면(기본값) 만들어지지 않는다. */
 	@Nested
 	@ActiveProfiles({ "local", "test" })
-	@TestPropertySource(properties = "planit.demo.enabled=false")
+	// local 프로필은 application-local.yml의 PostgreSQL 주소를 가지므로, 테스트가 내 컴퓨터의 실제 DB에 닿지 않게 메모리 DB로 덮어쓴다.
+	@TestPropertySource(properties = { "planit.demo.enabled=false",
+			"spring.datasource.url=jdbc:h2:mem:demo_off;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1",
+			"spring.datasource.username=sa", "spring.datasource.password=" })
 	class WhenLocalButDisabled extends ApiTestSupport {
 
 		@Autowired
@@ -55,7 +58,10 @@ class DemoDataTest {
 	/** local 프로필에서 켜면 서버 시작 때 한 번 만들어지고, 다시 실행해도 중복되지 않는다. */
 	@Nested
 	@ActiveProfiles({ "local", "test" })
-	@TestPropertySource(properties = "planit.demo.enabled=true")
+	// 위와 같은 이유로 메모리 DB를 쓴다(다른 테스트와 섞이지 않게 이름을 따로 둔다).
+	@TestPropertySource(properties = { "planit.demo.enabled=true",
+			"spring.datasource.url=jdbc:h2:mem:demo_on;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1",
+			"spring.datasource.username=sa", "spring.datasource.password=" })
 	class WhenLocalAndEnabled extends ApiTestSupport {
 
 		@Autowired
