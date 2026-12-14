@@ -6300,3 +6300,42 @@ textarea {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+/* 서버 연동: 요청 중·오류 안내 줄. 화면 레이아웃은 건드리지 않고 프레임 위쪽에 겹쳐 표시한다. */
+.data-status {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  left: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--primary-dark);
+  background: var(--white);
+  box-shadow: 0 4px 14px rgba(20, 20, 30, 0.08);
+  font-size: 14px;
+  font-weight: 700;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.data-status.is-error {
+  color: var(--danger);
+}
+
+.data-status button {
+  flex: none;
+  min-height: 32px;
+  color: inherit;
+  font-weight: 800;
+}
+
+.data-status button svg {
+  width: 16px;
+  height: 16px;
+}

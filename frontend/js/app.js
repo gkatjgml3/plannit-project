@@ -4,6 +4,17 @@ const deviceToday = new Date();
 const deviceTodayKey = toDateKey(deviceToday.getFullYear(), deviceToday.getMonth() + 1, deviceToday.getDate());
 const defaultAfterSchoolPeriod = Object.freeze({ period: 8, label: "방과후", start: "16:10", end: "17:00", isAfterSchool: true });
 const timetableWeekdays = ["월", "화", "수", "목", "금"];
+// api.js가 불러와졌을 때만 서버 연동 모드로 동작한다. 테스트처럼 api.js 없이 불러오면 기존 로컬 동작을 그대로 쓴다.
+// 서버 주소는 window.PLANIT_API_BASE로 바꿀 수 있고 fetch도 window.fetch를 바꿔 끼울 수 있다.
+const planitApi = window.PlanitApi ?? null;
+const serverMappers = planitApi?.mappers ?? null;
+const api = planitApi ? planitApi.createApiClient({
+  baseUrl: window.PLANIT_API_BASE || planitApi.defaultBaseUrl,
+  storage: window.localStorage,
+  fetchImpl: (...args) => window.fetch(...args),
+  FormDataImpl: window.FormData,
+  onAuthLost: handleAuthLost,
+}) : null;
 
 const state = {
   currentView: "login",
@@ -22,12 +33,20 @@ const state = {
     confirmed: false,
   },
   profile: {
+    id: null,
     username: "",
     name: "",
     email: "",
     school: "",
     grade: "",
   },
+  // 서버 연동 상태: 시작 복원 중 여부, 진행 중인 요청 수, 화면 위 안내 줄의 오류와 다시 시도 작업, 폼별 오류 문구
+  booting: false,
+  dataStatus: { loading: 0, error: "" },
+  retryTask: null,
+  authError: "",
+  signupError: "",
+  eventWindowCenter: "",
   passwordVisibility: {
     login: false,
     signup: false,
@@ -193,8 +212,9 @@ const state = {
 
 // 입력값: 없음
 // 출력값: 없음
-// 기능: DB 연결 전 사용자가 등록한 일정과 시간표 변경값을 현재 브라우저 탭에 임시 저장한다.
+// 기능: DB 연결 전 사용자가 등록한 일정과 시간표 변경값을 현재 브라우저 탭에 임시 저장한다. 서버 연동 모드에서는 저장하지 않는다.
 function persistTemporaryData() {
+  if (api) return;
   const temporaryData = {
     events: state.events,
     timetable: state.timetable,
@@ -215,6 +235,7 @@ function persistTemporaryData() {
 // 출력값: 없음
 // 기능: 같은 브라우저 탭에서 새로고침해도 임시 등록 내용을 이어서 볼 수 있게 복원한다.
 function restoreTemporaryData() {
+  if (api) return;
   try {
     const savedData = JSON.parse(window.sessionStorage.getItem(temporaryStorageKey) || "null");
     if (!savedData || typeof savedData !== "object") return;
@@ -234,6 +255,80 @@ function restoreTemporaryData() {
   } catch (error) {
     console.warn("임시 데이터를 불러오지 못했습니다.", error);
   }
+}
+
+const defaultTimetableSettings = JSON.parse(JSON.stringify({ periodTimes: state.periodTimes, lunchTime: state.lunchTime, routineTimes: state.routineTimes }));
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 로그인 정보와 서버에서 받은 데이터를 모두 비운다. 예시 데이터는 다시 채우지 않는다.
+function resetServerData() {
+  state.events = [];
+  state.groups = [];
+  state.timetable = [];
+  state.notifications = [];
+  state.extractionCandidates = [];
+  state.profile = { id: null, username: "", name: "", email: "", school: "", grade: "" };
+  state.selectedEventId = null;
+  state.selectedGroupId = null;
+  state.eventWindowCenter = "";
+  const defaults = JSON.parse(JSON.stringify(defaultTimetableSettings));
+  state.periodTimes = defaults.periodTimes;
+  state.lunchTime = defaults.lunchTime;
+  state.routineTimes = defaults.routineTimes;
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 토큰을 더 쓸 수 없을 때 데이터를 비우고 로그인 화면으로 보낸다.
+function handleAuthLost() {
+  if (!api) return;
+  resetServerData();
+  state.currentView = "login";
+  state.login = { username: "", password: "" };
+  state.authError = "로그인이 만료됐어요. 다시 로그인해 주세요.";
+  renderApp();
+}
+
+// 입력값: 서버 요청을 하는 비동기 작업, 옵션(onError: 오류를 직접 처리하면 true 반환, retry: 다시 시도할 때 쓸 작업)
+// 출력값: 작업 결과, 실패하면 undefined
+// 기능: 요청 중에는 안내 줄에 진행 상태를 보이고, 실패하면 한국어 오류 안내와 다시 시도 버튼을 보인다.
+async function runServerTask(task, { onError, retry } = {}) {
+  state.dataStatus = { loading: state.dataStatus.loading + 1, error: "" };
+  renderApp();
+  try {
+    const result = await task();
+    if (retry === undefined) state.retryTask = null;
+    return result;
+  } catch (error) {
+    if (error?.code === "UNAUTHORIZED") return undefined;
+    if (!onError?.(error)) {
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      state.retryTask = retry ?? null;
+    }
+    return undefined;
+  } finally {
+    state.dataStatus.loading -= 1;
+    renderApp();
+  }
+}
+
+// 입력값: 없음
+// 출력값: 진행 상태 또는 오류 안내 줄 HTML 문자열
+// 기능: 서버 요청 중에는 "불러오는 중", 실패하면 오류 문구와 다시 시도 버튼을 화면 위에 표시한다.
+function renderDataStatus() {
+  const { loading, error } = state.dataStatus;
+  if (error) {
+    return `<div class="data-status is-error" role="alert"><span>${escapeAttribute(error)}</span>${state.retryTask ? '<button type="button" data-action="retry-load">다시 시도</button>' : ""}<button type="button" data-action="dismiss-data-error" aria-label="닫기">${icon("close")}</button></div>`;
+  }
+  return loading > 0 ? '<div class="data-status" role="status">불러오는 중이에요…</div>' : "";
+}
+
+// 입력값: 없음
+// 출력값: 로그인 복원 중 화면 HTML 문자열
+// 기능: 새로고침 뒤 저장된 로그인으로 들어가는 동안 빈 화면 대신 안내를 보여 준다.
+function renderBooting() {
+  return '<section class="screen auth-screen login-screen"><header class="auth-heading"><h1 class="brand-name">PLANIT</h1><p class="login-tagline">내 일정을 불러오는 중이에요…</p></header></section>';
 }
 
 const icons = {
@@ -2316,7 +2411,8 @@ function renderApp() {
     groupDetail: renderGroupDetail,
   };
   persistTemporaryData();
-  app.innerHTML = (views[state.currentView] ?? renderHome)() + (state.toast ? `<div class="toast" role="status">${escapeAttribute(state.toast)}</div>` : "");
+  const screenHtml = state.booting ? renderBooting() : (views[state.currentView] ?? renderHome)();
+  app.innerHTML = screenHtml + (api ? renderDataStatus() : "") + (state.toast ? `<div class="toast" role="status">${escapeAttribute(state.toast)}</div>` : "");
   if (scrollTop !== undefined) app.querySelector(scrollSelector).scrollTop = scrollTop;
   app.querySelector?.('[role="dialog"][tabindex="-1"]')?.focus({ preventScroll: true });
   if (state.currentView === "camera" && state.camera?.stream) {
@@ -2715,6 +2811,13 @@ function handleClick(event) {
     state.addMenuOpen = false;
   }
   if (action === "show-coming-soon") showToast("준비 중이에요");
+  if (action === "dismiss-data-error") state.dataStatus.error = "";
+  if (action === "retry-load" && state.retryTask) {
+    const task = state.retryTask;
+    state.dataStatus.error = "";
+    void runServerTask(task, { retry: task });
+    return;
+  }
   if (action === "toggle-add-menu") state.addMenuOpen = !state.addMenuOpen;
 
   if (action === "navigate") {
