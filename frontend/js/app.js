@@ -2502,6 +2502,37 @@ async function bootstrapSession() {
 // 기능: 로그인 직후 시간표·그룹·일정·알림을 서버에서 한 번에 불러온다.
 async function loadAllData() {
   await Promise.all([loadTimetable(), loadGroups(), loadEvents(state.selectedDate)]);
+  await loadNotifications();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 발송된 알림을 서버에서 받아 일정 제목이 들어간 문구로 바꾼다. 불러온 기간 밖의 일정 제목은 하나씩 조회한다.
+async function loadNotifications() {
+  const rawNotifications = await api.listNotifications("SENT");
+  const titles = new Map(state.events.map((item) => [item.serverId, item.title]));
+  const missingIds = [...new Set(rawNotifications.map(({ eventId }) => eventId).filter((id) => id && !titles.has(id)))];
+  await Promise.all(missingIds.map((id) => api.getEvent(id).then((item) => titles.set(id, item.title)).catch(() => {})));
+  state.notifications = rawNotifications.map((item) => serverMappers.notificationFromServer(item, titles)).sort((first, second) => second.id - first.id);
+}
+
+// 입력값: 읽음 처리할 알림 항목 목록
+// 출력값: 없음
+// 기능: 화면에서 먼저 읽음으로 바꾸고 서버에 저장한다. 실패하면 안 읽음으로 되돌리고 안내한다.
+async function markNotificationsRead(items) {
+  const targets = items.filter((item) => item && !item.isRead);
+  if (!targets.length) return;
+  targets.forEach((item) => { item.isRead = true; });
+  renderApp();
+  try {
+    await Promise.all(targets.map((item) => api.readNotification(item.id)));
+  } catch (error) {
+    if (error.code !== "UNAUTHORIZED") {
+      targets.forEach((item) => { item.isRead = false; });
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+    }
+    renderApp();
+  }
 }
 
 // 입력값: 없음
@@ -3281,6 +3312,7 @@ function handleClick(event) {
     state.groupLeaveOpen = false;
     state.groupShareOpen = false;
     if (state.currentView === "groups") state.groupNotice = "";
+    if (api && state.currentView === "notifications") void runServerTask(loadNotifications, { retry: loadNotifications });
   }
   if (action === "toggle-search") {
     state.searchReturnView = state.currentView;
@@ -3536,6 +3568,11 @@ function handleClick(event) {
   if (action === "toggle-notification") state.notificationEnabled = !state.notificationEnabled;
   if (action === "toggle-group-notification") state.groupNotificationEnabled = !state.groupNotificationEnabled;
   if (action === "toggle-deadline-notification") state.deadlineNotificationEnabled = !state.deadlineNotificationEnabled;
+  if (api && (action === "mark-all-read" || action === "read-notification")) {
+    const targets = action === "mark-all-read" ? state.notifications : state.notifications.filter((item) => item.id === Number(target.dataset.notificationId));
+    void markNotificationsRead(targets);
+    return;
+  }
   if (action === "mark-all-read") state.notifications.forEach((item) => { item.isRead = true; });
   if (action === "read-notification") {
     const notification = state.notifications.find((item) => item.id === Number(target.dataset.notificationId));

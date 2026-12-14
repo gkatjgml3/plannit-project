@@ -337,3 +337,31 @@ test("서버 연동 모드: 그룹에서 나가면 내 사용자 id로 DELETE를
   assert.equal(app.evaluate("state.currentView"), "groups");
   assert.match(app.root.innerHTML, /프로젝트팀 그룹에서 나왔어요/u);
 });
+
+test("서버 연동 모드: 알림은 서버 목록에서 일정 제목이 들어간 문구로 보이고 읽음 처리는 서버에 저장한다", async () => {
+  let readAt = null;
+  const app = await createLoggedInApp({
+    "GET /api/events": () => ({ body: [rawEvent({ id: 9, title: "팀 스터디 모임" })] }),
+    "GET /api/notifications": (_, url) => ({ body: url.includes("status=SENT") ? [{ id: 4, kind: "TEAM_EVENT_CREATED", eventId: 9, status: "SENT", sentAt: new Date().toISOString(), readAt }] : [] }),
+    "POST /api/notifications/4/read": () => { readAt = new Date().toISOString(); return { body: {} }; },
+  });
+  app.click("navigate", { view: "notifications" });
+  await app.flush();
+  assert.match(app.root.innerHTML, /팀 스터디 모임 그룹 일정이 추가되었어요/u);
+  assert.equal(app.evaluate("state.notifications[0].isRead"), false);
+  app.click("read-notification", { notificationId: "4" });
+  await app.flush();
+  assert.equal(app.calls.some(({ key }) => key === "POST /api/notifications/4/read"), true);
+  assert.equal(app.evaluate("state.notifications[0].isRead"), true);
+});
+
+test("서버 연동 모드: 읽음 처리 요청이 실패하면 안 읽음으로 되돌리고 안내한다", async () => {
+  const app = await createLoggedInApp({
+    "GET /api/notifications": () => ({ body: [{ id: 4, kind: "EVENT_REMINDER", eventId: 1, status: "SENT", sentAt: new Date().toISOString(), readAt: null }] }),
+    "POST /api/notifications/4/read": () => ({ status: 500, body: { code: "INTERNAL", message: "x" } }),
+  });
+  app.click("read-notification", { notificationId: "4" });
+  await app.flush();
+  assert.equal(app.evaluate("state.notifications[0].isRead"), false);
+  assert.match(app.root.innerHTML, /요청을 처리하지 못했어요/u);
+});
