@@ -5,6 +5,8 @@ spring:
     password:
 
 planit:
+  cors:
+    allowed-origins: http://localhost:4173
   jwt:
     secret: test-secret-for-unit-tests-0123456789abcdef
   storage:

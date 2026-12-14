@@ -46,6 +46,7 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | `JWT_SECRET` | 운영·dev: **필수** / local: 고정 개발용 값 | 토큰 서명 키(32바이트 이상). 없으면 서버가 시작되지 않음 |
 | `JWT_ACCESS_TOKEN_TTL` | `30m` | 액세스 토큰 유효 시간 |
 | `JWT_REFRESH_TOKEN_TTL` | `14d` | 리프레시 토큰 유효 시간 |
+| `CORS_ALLOWED_ORIGINS` | 운영·dev: 비어 있음(허용 안 함) / local: `http://localhost:4173,http://127.0.0.1:4173` | 브라우저에서 `/api/**`·`/health`를 호출할 수 있는 주소(쉼표로 구분) |
 | `AI_ANALYZER` | `fake` | 사용할 AI 분석기. 지금은 개발·테스트용 `fake`만 있음 |
 | `AI_FAKE_DELAY` | `0s` | 가짜 분석기가 분석마다 기다릴 시간(비동기 확인용, 예: `3s`) |
 | `AI_FAKE_FAIL_FIRST` | `0` | 가짜 분석기가 서버 시작 후 처음 N번 분석을 실패시킴(재시도 확인용) |
@@ -137,6 +138,11 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 - 팀을 떠나면 그 팀 일정의 대기 알림이 취소되고, 발송 직전에도 아직 팀원인지 다시 확인합니다.
 - 여러 서버가 동시에 돌아도 `SELECT ... FOR UPDATE SKIP LOCKED`로 한 알림은 한 번만 처리됩니다. 실패하면 1분·2분·4분… 간격으로 다시 시도하고 5번 실패하면 `FAILED`입니다.
 - 실제 발송 채널은 아직 없습니다. `NotificationSender`의 가짜 구현이 로그만 남기며, 로그에는 id와 종류만 있고 제목·메모는 없습니다.
+
+### CORS
+
+- `CORS_ALLOWED_ORIGINS`에 적힌 주소에서 온 요청만 `/api/**`와 `/health`를 브라우저로 호출할 수 있습니다. 허용 주소가 아니면 preflight와 실제 요청 모두 `403`입니다. 값이 비어 있으면 어떤 주소도 허용하지 않습니다.
+- 허용 헤더는 `Authorization`, `Content-Type`, `Idempotency-Key`, 허용 메서드는 GET·POST·PUT·DELETE·OPTIONS입니다. 쿠키는 쓰지 않으므로 자격 증명(credentials)은 허용하지 않습니다.
 
 ## AI 일정 분석
 

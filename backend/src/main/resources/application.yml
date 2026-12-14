@@ -26,6 +26,9 @@ springdoc:
     path: /swagger-ui
 
 planit:
+  cors:
+    # 브라우저에서 API를 호출할 수 있는 주소(쉼표로 구분). 운영 기본값은 비어 있어 아무도 허용하지 않는다.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
   jwt:
     # 값이 없으면 서버가 시작되지 않는다(SecurityConfig에서 검사).
     secret: ${JWT_SECRET:}

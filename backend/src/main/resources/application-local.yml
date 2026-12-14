@@ -7,6 +7,8 @@ spring:
     password: ${DB_PASSWORD:planit}
 
 planit:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4173,http://127.0.0.1:4173}
   jwt:
     secret: ${JWT_SECRET:local-dev-only-secret-change-me-0123456789}
 
