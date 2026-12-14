@@ -22,7 +22,7 @@ Spring Boot 4 · Java 17 · PostgreSQL · Flyway · JWT(액세스 + 리프레시
 - `gradlew bootRun`은 `SPRING_PROFILES_ACTIVE`를 따로 주지 않으면 **local 프로필**로 실행합니다. local 프로필에는 내 컴퓨터용 DB 계정(`planit`/`planit`)과 고정 JWT 키가 들어 있고 API 문서가 열립니다.
 - **운영**은 빌드한 jar를 기본 프로필(프로필 없음)로 실행합니다. 기본 프로필에는 비밀값 기본값이 없어서 `DB_URL`·`DB_USERNAME`·`DB_PASSWORD`·`JWT_SECRET`이 없으면 서버가 시작되지 않습니다.
 - **dev 프로필**(`SPRING_PROFILES_ACTIVE=dev`)은 공용 개발 서버용입니다. 비밀값은 운영처럼 환경변수로 받고 API 문서만 엽니다.
-- 서버가 시작되면 Flyway가 `src/main/resources/db/migration`의 SQL로 테이블을 만들고, JPA는 엔티티와 테이블이 맞는지만 검사합니다(`ddl-auto: validate`). 테이블을 바꿀 때는 이미 적용된 파일을 고치지 말고 `V13__설명.sql`처럼 새 파일을 추가하세요.
+- 서버가 시작되면 Flyway가 `src/main/resources/db/migration`의 SQL로 테이블을 만들고, JPA는 엔티티와 테이블이 맞는지만 검사합니다(`ddl-auto: validate`). 테이블을 바꿀 때는 이미 적용된 파일을 고치지 말고 `V14__설명.sql`처럼 새 파일을 추가하세요.
 
 > 프로젝트가 OneDrive 폴더 안에 있으면 `build/` 파일이 잠겨 `Unable to delete directory ... build` 오류로 빌드가 실패할 수 있습니다. 코드 문제가 아니므로 `build` 폴더를 지운 뒤 다시 실행하세요.
 
@@ -72,11 +72,12 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | GET | `/health` | 서버·DB 상태 |
-| POST | `/api/auth/signup` | 회원가입 `{email, password(8자 이상), name, agreements?}` (`agreements`는 선택) |
-| POST | `/api/auth/login` | 로그인 → 액세스·리프레시 토큰 |
+| POST | `/api/auth/signup` | 회원가입 `{email, password(8자 이상), name?, username?, agreements?}` (`name`을 빼면 `username`이 이름) |
+| POST | `/api/auth/login` | 로그인 `{login, password}` (`login`에 아이디 또는 이메일) → 액세스·리프레시 토큰 |
 | POST | `/api/auth/refresh` | 토큰 재발급(리프레시 토큰 교체) |
 | POST | `/api/auth/logout` | 리프레시 토큰 폐기 |
-| GET | `/api/users/me` | 내 정보 `{id, email, name}` |
+| GET | `/api/users/me` | 내 정보 `{id, email, name, username, school, grade}` |
+| PUT | `/api/users/me` | 프로필 수정 `{name, school?, grade?}` |
 | POST | `/api/events` | 개인 일정 생성 (`Idempotency-Key` 헤더 선택) |
 | GET | `/api/events?from=2026-11-01&to=2026-11-30` | 내 개인 일정 + 내가 속한 팀 일정, 반복 회차 펼침 (최대 366일) |
 | GET | `/api/events/{id}` | 일정 하나 조회 (반복 일정은 원본) |
@@ -132,7 +133,13 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 
 - 요청에 선택 필드 `agreements: {service, privacy, notification}`을 보낼 수 있습니다. 필드가 있으면 `service`(이용약관)와 `privacy`(개인정보)가 모두 `true`여야 하고, 아니면(빠진 값 포함) `400 TERMS_NOT_AGREED`이며 가입되지 않습니다. `notification`(알림 수신)은 선택 동의이며 빠지면 `false`입니다.
 - 동의하면 `users.terms_agreed_at`에 동의 시각, `users.notification_agreed`에 알림 수신 동의 여부를 저장합니다. `agreements` 없이 가입하면 `terms_agreed_at`이 비어 있고 기존처럼 동작합니다.
-- `GET /api/users/me`는 로그인한 사용자의 `{id, email, name}`만 돌려줍니다(비밀번호 해시·동의 정보는 응답에 없음).
+- `GET /api/users/me`는 로그인한 사용자의 `{id, email, name, username, school, grade}`를 돌려줍니다(아이디·학교·학년이 없으면 `null`. 비밀번호 해시·동의 정보는 응답에 없음).
+
+### 아이디와 프로필
+
+- 가입 요청의 `username`(선택)은 영문 소문자·숫자·밑줄 4~20자이며, 대문자로 보내면 소문자로 바꿔 저장합니다. 형식이 틀리면 `400 INVALID_USERNAME`, 이미 있으면 `409 USERNAME_TAKEN`입니다(이메일 중복은 기존대로 `409 EMAIL_TAKEN`). `name`을 빼면 `username`이 이름이 되고, 둘 다 없으면 `400 VALIDATION_FAILED`입니다. 아이디 없이 가입한 기존 사용자는 `username`이 `null`입니다.
+- 로그인은 요청 형식을 하나로 합쳤습니다: `{"login": "kim_student", "password": "..."}`. `login`에 `@`가 있으면 이메일, 없으면 아이디(대소문자 무시)로 찾습니다. 기존 `{"email", "password"}`와 `{"username", "password"}`도 그대로 됩니다(`login` → `username` → `email` 순으로 처음 값이 있는 것을 씀). 틀리면 아이디·이메일·비밀번호 중 무엇이 틀렸는지 알려 주지 않고 `401 INVALID_CREDENTIALS`입니다.
+- `PUT /api/users/me {name, school, grade}`는 프로필을 통째로 바꿉니다(`name` 필수 100자, `school` 최대 50자, `grade` 최대 10자, 비우면 지워짐). 이메일·아이디는 바꿀 수 없습니다. 비밀번호 찾기(이메일 발송)는 없습니다.
 
 ### 일정
 
@@ -259,8 +266,9 @@ AI 제공 업체는 아직 정하지 않았습니다(`[미정]`). 분석은 교�
 | V10 | `V10__team_profile_and_invite_code.sql` | `teams`에 `description`, `color`(기본 `violet`, 검사 제약), `invite_code`(고유) 추가 |
 | V11 | `V11__event_shares.sql` | 일정 공유 연결 테이블 `event_shares(event_id, team_id)` 생성 |
 | V12 | `V12__timetable.sql` | 사용자별 시간표 `timetables` 생성 |
+| V13 | `V13__username_and_profile.sql` | `users`에 `username`(고유, null 허용), `school`, `grade` 추가 |
 
-빈 DB와 V2까지 적용된 DB 모두에서 V12까지 적용되는 것을 확인했습니다.
+빈 DB와 V2까지 적용된 DB 모두에서 V13까지 적용되는 것을 확인했습니다.
 
 ## 남은 작업
 

@@ -39,11 +39,13 @@ public class AuthController {
 	@ResponseStatus(HttpStatus.CREATED)
 	@Operation(summary = "회원가입", description = "비밀번호는 8자 이상이며 BCrypt 해시로 저장된다. "
 			+ "선택 필드 `agreements`가 있으면 service·privacy가 모두 true여야 하고, 동의 시각과 알림 수신 동의(notification)를 저장한다. "
-			+ "`agreements` 없이도 가입할 수 있다.\n\n"
-			+ "오류: 400 VALIDATION_FAILED, 400 TERMS_NOT_AGREED, 409 EMAIL_TAKEN")
+			+ "`agreements` 없이도 가입할 수 있다. 선택 필드 `username`(아이디, 영문 소문자·숫자·밑줄 4~20자, 대문자는 소문자로 바꿔 저장)을 주면 "
+			+ "아이디로 로그인할 수 있고, `name`을 빼면 아이디가 이름이 된다(둘 다 없으면 400).\n\n"
+			+ "오류: 400 VALIDATION_FAILED, 400 TERMS_NOT_AGREED, 400 INVALID_USERNAME, 409 EMAIL_TAKEN, 409 USERNAME_TAKEN")
 	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = {
 			@ExampleObject(name = "약관 동의 없이", value = ApiExamples.SIGNUP_REQUEST),
-			@ExampleObject(name = "약관 동의 포함", value = ApiExamples.SIGNUP_WITH_AGREEMENTS_REQUEST) }))
+			@ExampleObject(name = "약관 동의 포함", value = ApiExamples.SIGNUP_WITH_AGREEMENTS_REQUEST),
+			@ExampleObject(name = "아이디 포함", value = ApiExamples.SIGNUP_WITH_USERNAME_REQUEST) }))
 	@ApiResponse(responseCode = "201", content = @Content(examples = @ExampleObject(value = ApiExamples.USER)))
 	@ApiResponse(responseCode = "400", description = "TERMS_NOT_AGREED", content = @Content(examples = @ExampleObject(value = """
 			{"code": "TERMS_NOT_AGREED", "message": "서비스 이용약관과 개인정보 처리방침에 모두 동의해야 가입할 수 있습니다."}""")))
@@ -54,9 +56,13 @@ public class AuthController {
 
 	/** 입력값: 이메일·비밀번호 / 출력값: 토큰 한 쌍 / 기능: 로그인. */
 	@PostMapping("/login")
-	@Operation(summary = "로그인", description = "액세스 토큰(기본 30분)과 리프레시 토큰(기본 14일)을 발급한다.\n\n"
+	@Operation(summary = "로그인", description = "아이디나 이메일로 로그인한다. `login` 한 필드에 아이디·이메일 아무거나 보내면 된다"
+			+ "(@가 있으면 이메일, 없으면 아이디). 기존 `email` 필드와 `username` 필드도 그대로 쓸 수 있다. "
+			+ "액세스 토큰(기본 30분)과 리프레시 토큰(기본 14일)을 발급한다.\n\n"
 			+ "오류: 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS")
-	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.LOGIN_REQUEST)))
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = {
+			@ExampleObject(name = "아이디 또는 이메일(login)", value = ApiExamples.LOGIN_REQUEST),
+			@ExampleObject(name = "기존 형식(email)", value = ApiExamples.LOGIN_EMAIL_REQUEST) }))
 	@ApiResponse(responseCode = "200", content = @Content(examples = @ExampleObject(value = ApiExamples.TOKENS)))
 	@ApiResponse(responseCode = "401", description = "INVALID_CREDENTIALS", content = @Content(examples = @ExampleObject(value = ApiExamples.ERROR)))
 	public TokenResponse login(@Valid @RequestBody LoginRequest request) {

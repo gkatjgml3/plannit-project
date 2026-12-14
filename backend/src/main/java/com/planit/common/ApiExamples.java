@@ -15,9 +15,17 @@ public final class ApiExamples {
 	public static final String SIGNUP_WITH_AGREEMENTS_REQUEST = """
 			{"email": "student@example.com", "password": "password123", "name": "김학생",
 			 "agreements": {"service": true, "privacy": true, "notification": false}}""";
+	public static final String SIGNUP_WITH_USERNAME_REQUEST = """
+			{"username": "kim_student", "email": "student@example.com", "password": "password123",
+			 "agreements": {"service": true, "privacy": true, "notification": true}}""";
 	public static final String USER = """
-			{"id": 1, "email": "student@example.com", "name": "김학생"}""";
+			{"id": 1, "email": "student@example.com", "name": "김학생", "username": "kim_student",
+			 "school": "한국고등학교", "grade": "2학년"}""";
+	public static final String PROFILE_REQUEST = """
+			{"name": "김학생", "school": "한국고등학교", "grade": "2학년"}""";
 	public static final String LOGIN_REQUEST = """
+			{"login": "kim_student", "password": "password123"}""";
+	public static final String LOGIN_EMAIL_REQUEST = """
 			{"email": "student@example.com", "password": "password123"}""";
 	public static final String TOKENS = """
 			{"accessToken": "eyJhbGciOiJIUzI1NiJ9...", "tokenType": "Bearer", "expiresIn": 1800,
