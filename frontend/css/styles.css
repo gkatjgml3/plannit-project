@@ -754,7 +754,6 @@ svg {
   align-content: center;
   gap: 8px;
   padding: 15px 18px;
-  border-left: 5px solid currentColor;
   border-radius: 15px;
 }
 
@@ -1986,7 +1985,6 @@ svg {
   left: 12px;
   height: 2px;
   background: var(--primary);
-  box-shadow: 0 0 14px var(--primary);
   animation: scan 1.6s ease-in-out infinite alternate;
 }
 
