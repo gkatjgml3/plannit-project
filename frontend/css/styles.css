@@ -6084,8 +6084,7 @@ textarea {
   background: rgba(41, 36, 56, 0.42);
 }
 
-.bottom-sheet,
-.terms-detail-dialog {
+.bottom-sheet {
   border-radius: 24px 24px 0 0;
 }
 
