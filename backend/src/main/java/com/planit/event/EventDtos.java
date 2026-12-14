@@ -18,6 +18,8 @@ public final class EventDtos {
 	/**
 	 * 생성·수정에 함께 쓴다. version은 수정할 때만 필요하다.
 	 * 수정은 전체 교체다. checklist를 비우거나 빼면 준비물이 모두 지워지고, recurrence를 빼면 반복하지 않는 일정이 된다.
+	 * category(PERSONAL·ASSIGNMENT·GROUP·SCHOOL)와 allDay는 선택이며, 빼면 PERSONAL과 false가 된다.
+	 * allDay가 true면 startsAt·endsAt의 날짜(일정 timezone 기준)만 쓰고 시각은 무시해 시작일 00:00 ~ 종료일 다음 날 00:00으로 저장한다.
 	 */
 	public record EventRequest(
 			@NotBlank @Size(max = 200) String title,
@@ -28,7 +30,9 @@ public final class EventDtos {
 			@Size(max = 255) String location,
 			Long version,
 			@Size(max = 50) List<@NotBlank @Size(max = 200) String> checklist,
-			@Valid RecurrenceRequest recurrence) {
+			@Valid RecurrenceRequest recurrence,
+			@Size(max = 20) String category,
+			Boolean allDay) {
 	}
 
 	/**
@@ -82,6 +86,8 @@ public final class EventDtos {
 			String timezone,
 			String description,
 			String location,
+			String category,
+			boolean allDay,
 			Long version,
 			Instant createdAt,
 			Instant updatedAt,
@@ -116,6 +122,8 @@ public final class EventDtos {
 					event.getTimezone(),
 					event.getDescription(),
 					event.getLocation(),
+					event.getCategory().name(),
+					event.isAllDay(),
 					event.getVersion(),
 					event.getCreatedAt(),
 					event.getUpdatedAt(),

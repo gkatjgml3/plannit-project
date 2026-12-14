@@ -18,12 +18,13 @@ final class RequestFingerprint {
 	}
 
 	/**
-	 * 입력값: 팀 id(개인 일정이면 null), 제목, 시작·종료 시각, 시간대, 설명, 장소, 준비물 목록, 반복 규칙(없으면 null)
+	 * 입력값: 팀 id(개인 일정이면 null), 제목, 시작·종료 시각, 시간대, 설명, 장소, 준비물 목록, 반복 규칙(없으면 null), 분류, 종일 여부
 	 * 출력값: 64자리 16진수 SHA-256 문자열
 	 * 기능: 각 값 앞에 길이를 붙여 이어 붙인 뒤 해시해서, 값 경계가 섞여 다른 요청이 같은 값이 되는 일을 막는다.
 	 */
 	static String of(Long teamId, String title, Instant startsAt, Instant endsAt, String timezone,
-			String description, String location, List<String> checklist, RecurrenceRule recurrence) {
+			String description, String location, List<String> checklist, RecurrenceRule recurrence,
+			EventCategory category, boolean allDay) {
 		StringBuilder canonical = new StringBuilder();
 		append(canonical, teamId == null ? null : teamId.toString());
 		append(canonical, title);
@@ -35,6 +36,11 @@ final class RequestFingerprint {
 		append(canonical, String.valueOf(checklist.size()));
 		checklist.forEach(item -> append(canonical, item));
 		append(canonical, recurrence == null ? null : recurrence.canonical());
+		// 기본값(PERSONAL·종일 아님)이면 덧붙이지 않아, 분류·종일 도입 전에 저장된 지문과 같은 값이 나온다.
+		if (category != EventCategory.PERSONAL || allDay) {
+			append(canonical, category.name());
+			append(canonical, String.valueOf(allDay));
+		}
 		try {
 			byte[] hash = MessageDigest.getInstance("SHA-256")
 					.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
@@ -51,7 +57,8 @@ final class RequestFingerprint {
 	 */
 	static String of(Event event, List<String> checklist) {
 		return of(event.getTeamId(), event.getTitle(), event.getStartsAt(), event.getEndsAt(), event.getTimezone(),
-				event.getDescription(), event.getLocation(), checklist, event.getRecurrence());
+				event.getDescription(), event.getLocation(), checklist, event.getRecurrence(), event.getCategory(),
+				event.isAllDay());
 	}
 
 	private static void append(StringBuilder canonical, String value) {

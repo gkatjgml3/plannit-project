@@ -43,7 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class EventController {
 
 	private static final String EVENT_ERRORS = "오류: 400 VALIDATION_FAILED(제목 등), 400 INVALID_REQUEST_BODY(없는 날짜 등), "
-			+ "400 INVALID_TIME_RANGE, 400 INVALID_TIMEZONE, 400 INVALID_RECURRENCE";
+			+ "400 INVALID_TIME_RANGE, 400 INVALID_TIMEZONE, 400 INVALID_RECURRENCE, 400 INVALID_CATEGORY";
 
 	private final EventService eventService;
 
@@ -56,9 +56,13 @@ public class EventController {
 	@Operation(summary = "개인 일정 만들기", description = "checklist는 준비물 목록(최대 50개), recurrence는 반복 규칙"
 			+ "(DAILY·WEEKLY·MONTHLY, interval, until 또는 count, WEEKLY의 byDays). 반복 회차는 저장하지 않고 조회할 때 펼친다.\n\n"
 			+ "Idempotency-Key를 보내면 같은 키·같은 내용의 재시도는 처음 만든 일정을 200으로 돌려주고, "
-			+ "같은 키를 다른 내용에 쓰면 409 IDEMPOTENCY_KEY_REUSED.\n\n" + EVENT_ERRORS
+			+ "같은 키를 다른 내용에 쓰면 409 IDEMPOTENCY_KEY_REUSED.\n\n"
+			+ "category는 PERSONAL(기본)·ASSIGNMENT·GROUP·SCHOOL, allDay는 기본 false. allDay가 true면 startsAt·endsAt의 날짜만 쓰고 "
+			+ "시작일 00:00 ~ 종료일 다음 날 00:00으로 저장한다(응답의 값을 그대로 다시 보내도 같은 일정).\n\n" + EVENT_ERRORS
 			+ ", 400 INVALID_IDEMPOTENCY_KEY, 409 IDEMPOTENCY_KEY_REUSED")
-	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.EVENT_REQUEST)))
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = {
+			@ExampleObject(name = "시간이 있는 일정", value = ApiExamples.EVENT_REQUEST),
+			@ExampleObject(name = "종일 일정(12/24~12/25)", value = ApiExamples.EVENT_ALL_DAY_REQUEST) }))
 	@ApiResponse(responseCode = "201", content = @Content(examples = @ExampleObject(value = ApiExamples.EVENT)))
 	@ApiResponse(responseCode = "200", description = "같은 Idempotency-Key·같은 내용으로 이미 만든 일정")
 	@ApiResponse(responseCode = "400", content = @Content(examples = @ExampleObject(value = """

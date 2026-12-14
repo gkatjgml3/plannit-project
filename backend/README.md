@@ -106,6 +106,8 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
   "endsAt": "2026-11-02T10:00:00+09:00",
   "timezone": "Asia/Seoul",
   "location": "본관 302호",
+  "category": "ASSIGNMENT",
+  "allDay": false,
   "checklist": ["교과서", "필통"],
   "recurrence": {"frequency": "WEEKLY", "interval": 1, "until": "2026-12-31", "byDays": ["MO", "WE"]}
 }
@@ -130,10 +132,14 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 ### 일정
 
 - **팀 일정·반복 회차는 복사하지 않습니다**: 원본 한 행만 `events`에 저장하고, 조회할 때 팀 소속과 반복 규칙으로 펼칩니다. 숨김·알림·메모처럼 사람마다 다른 값은 `event_user_settings`에 저장합니다.
+- **분류와 종일**: `category`는 `PERSONAL`(기본)·`ASSIGNMENT`·`GROUP`·`SCHOOL`(프론트의 개인·과제·그룹·학교)이며 대소문자를 구분하지 않고 틀리면 `400 INVALID_CATEGORY`입니다. `allDay`는 기본 `false`입니다. 둘 다 선택 필드이고, 수정은 전체 교체이므로 빼면 기본값으로 돌아갑니다. 조회 응답에는 항상 `category`와 `allDay`가 들어 있습니다.
+  - `allDay: true`이면 `startsAt`·`endsAt`의 **날짜**(일정 `timezone` 기준)만 쓰고 시각은 무시해서 시작일 00:00 ~ 종료일 다음 날 00:00으로 저장합니다. 이미지 분석 확정의 종일 규칙과 같습니다. 종료 날짜가 시작 날짜보다 빠르면 `400 INVALID_TIME_RANGE`입니다.
+  - 응답으로 받은 값(종료가 종료일 다음 날 00:00)을 그대로 다시 보내도 하루씩 늘어나지 않게, 종료 시각이 정확히 00:00이고 시작 날짜보다 뒤 날짜면 이미 "다음 날 00:00" 형태로 보고 하루를 뺀 날짜를 종료일로 씁니다. 12/24~12/25 종일 일정은 `endsAt`을 `12-25T10:00`처럼 00:00이 아닌 시각으로 보내거나 `12-26T00:00`으로 보내면 됩니다.
+  - 이미지 분석으로 확정한 일정은 `category`가 `PERSONAL`(팀 분석도 동일, 확정 뒤 수정 가능)이고, 시작·종료 시간이 둘 다 없는 후보는 `allDay: true`로 저장됩니다.
 - **준비물**: `checklist`(최대 50개, 각 200자). 수정은 전체 교체이므로 빼면 지워집니다.
 - **반복**: `frequency`(DAILY·WEEKLY·MONTHLY), `interval`(1~365, 기본 1), `until`(그날 포함) 또는 `count`(1~1000) 중 하나, WEEKLY의 `byDays`(MO~SU, 시작 요일이 들어 있어야 하고 비우면 시작 요일). MONTHLY는 시작일과 같은 날짜에 반복하고 그 날짜가 없는 달은 건너뜁니다. 틀리면 `400 INVALID_RECURRENCE`.
 - **회차 펼치기**: 일정의 `timezone` 현지 시각 기준으로 펼칩니다. 매주 월요일 09:00(KST)은 어떤 시간대로 조회해도 KST 09:00이고, 서머타임이 있는 지역도 현지 시각이 유지됩니다. 캘린더 응답에서 반복 회차의 `id`는 원본 일정 id, `occurrenceStartsAt`은 회차 시작 시각입니다.
-- **중복 저장 방지**: `Idempotency-Key`(100자 이하)를 보내면 같은 키·같은 내용의 재시도는 처음 만든 일정을 200으로 돌려줍니다. 같은 키를 다른 내용(제목·시각·시간대·설명·장소·준비물·반복·개인/팀 중 하나라도 다름)에 쓰면 `409 IDEMPOTENCY_KEY_REUSED`. 비교는 요청 지문(SHA-256)으로 합니다.
+- **중복 저장 방지**: `Idempotency-Key`(100자 이하)를 보내면 같은 키·같은 내용의 재시도는 처음 만든 일정을 200으로 돌려줍니다. 같은 키를 다른 내용(제목·시각·시간대·설명·장소·준비물·반복·분류·종일·개인/팀 중 하나라도 다름)에 쓰면 `409 IDEMPOTENCY_KEY_REUSED`. 비교는 요청 지문(SHA-256)으로 합니다. 분류가 `PERSONAL`이고 종일이 아니면 지문에 더하지 않아서, 분류·종일 도입 전에 저장된 지문과 값이 같습니다.
 - **권한**: 개인 일정은 만든 사람만 보고 고칩니다. 팀 일정은 팀원 모두 보고, 만든 사람과 팀장만 고칩니다. 볼 수 없는 일정은 404, 팀원이 아닌 사람의 팀 API 요청은 403입니다.
 - **동시 수정**: 수정할 때 보낸 `version`이 현재와 다르거나 같은 version으로 동시에 수정되면 `409 EVENT_VERSION_CONFLICT`와 현재 값(`current`)을 돌려줍니다(`events.version` 낙관적 잠금).
 
@@ -221,8 +227,9 @@ AI 제공 업체는 아직 정하지 않았습니다(`[미정]`). 분석은 교�
 | V6 | `V6__image_retention.sql` | `image_analyses.image_deleted_at` 추가 |
 | V7 | `V7__analysis_async.sql` | `image_analyses.processing_started_at` 추가 |
 | V8 | `V8__user_terms.sql` | `users`에 `terms_agreed_at`(약관 동의 시각), `notification_agreed`(알림 수신 동의) 추가 |
+| V9 | `V9__event_category_all_day.sql` | `events`에 `category`(기본 `PERSONAL`, 검사 제약), `all_day`(기본 `false`) 추가 |
 
-빈 DB와 V2까지 적용된 DB 모두에서 V8까지 적용되는 것을 확인했습니다.
+빈 DB와 V2까지 적용된 DB 모두에서 V9까지 적용되는 것을 확인했습니다.
 
 ## 남은 작업
 

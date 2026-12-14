@@ -29,8 +29,12 @@ public final class ApiExamples {
 	public static final String EVENT_REQUEST = """
 			{"title": "수학 학원", "startsAt": "2026-11-02T09:00:00+09:00", "endsAt": "2026-11-02T10:00:00+09:00",
 			 "timezone": "Asia/Seoul", "description": "3단원", "location": "본관 302호",
+			 "category": "ASSIGNMENT", "allDay": false,
 			 "checklist": ["교과서", "필통"],
 			 "recurrence": {"frequency": "WEEKLY", "interval": 1, "until": "2026-12-31", "byDays": ["MO", "WE"]}}""";
+	public static final String EVENT_ALL_DAY_REQUEST = """
+			{"title": "방학식", "startsAt": "2026-12-24T00:00:00+09:00", "endsAt": "2026-12-26T00:00:00+09:00",
+			 "timezone": "Asia/Seoul", "category": "SCHOOL", "allDay": true}""";
 	public static final String EVENT_UPDATE_REQUEST = """
 			{"title": "수학 학원(시간 변경)", "startsAt": "2026-11-02T10:00:00+09:00",
 			 "endsAt": "2026-11-02T11:00:00+09:00", "timezone": "Asia/Seoul", "version": 0,
@@ -38,7 +42,7 @@ public final class ApiExamples {
 	public static final String EVENT = """
 			{"id": 10, "teamId": null, "createdBy": 1, "title": "수학 학원",
 			 "startsAt": "2026-11-02T09:00:00+09:00", "endsAt": "2026-11-02T10:00:00+09:00", "timezone": "Asia/Seoul",
-			 "description": "3단원", "location": "본관 302호", "version": 0,
+			 "description": "3단원", "location": "본관 302호", "category": "ASSIGNMENT", "allDay": false, "version": 0,
 			 "createdAt": "2026-10-24T01:00:00Z", "updatedAt": "2026-10-24T01:00:00Z",
 			 "hidden": false, "reminderAt": null, "personalMemo": null,
 			 "checklist": [{"id": 1, "content": "교과서", "sortOrder": 0}, {"id": 2, "content": "필통", "sortOrder": 1}],
@@ -47,12 +51,12 @@ public final class ApiExamples {
 	public static final String CALENDAR = """
 			[{"id": 10, "teamId": null, "createdBy": 1, "title": "수학 학원",
 			  "startsAt": "2026-11-04T09:00:00+09:00", "endsAt": "2026-11-04T10:00:00+09:00", "timezone": "Asia/Seoul",
-			  "version": 0, "hidden": false, "checklist": [{"id": 1, "content": "교과서", "sortOrder": 0}],
+			  "category": "ASSIGNMENT", "allDay": false, "version": 0, "hidden": false, "checklist": [{"id": 1, "content": "교과서", "sortOrder": 0}],
 			  "recurrence": {"frequency": "WEEKLY", "interval": 1, "until": "2026-12-31", "count": null, "byDays": ["MO", "WE"]},
 			  "occurrenceStartsAt": "2026-11-04T09:00:00+09:00"},
 			 {"id": 12, "teamId": 3, "createdBy": 2, "title": "동아리 회의",
 			  "startsAt": "2026-11-05T17:00:00+09:00", "endsAt": "2026-11-05T18:00:00+09:00", "timezone": "Asia/Seoul",
-			  "version": 1, "hidden": false, "checklist": [], "recurrence": null, "occurrenceStartsAt": null}]""";
+			  "category": "GROUP", "allDay": false, "version": 1, "hidden": false, "checklist": [], "recurrence": null, "occurrenceStartsAt": null}]""";
 	public static final String VERSION_CONFLICT = """
 			{"code": "EVENT_VERSION_CONFLICT", "message": "다른 곳에서 먼저 수정되었습니다. 현재 값을 확인한 뒤 다시 시도하세요.",
 			 "current": {"id": 10, "title": "다른 사람이 바꾼 제목", "version": 1, "...": "일정 전체 값"}}""";

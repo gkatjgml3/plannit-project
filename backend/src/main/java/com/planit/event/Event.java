@@ -5,6 +5,8 @@ import java.time.LocalDate;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -45,6 +47,14 @@ public class Event {
 
 	@Column(length = 255)
 	private String location;
+
+	@Column(nullable = false, length = 20)
+	@Enumerated(EnumType.STRING)
+	private EventCategory category = EventCategory.PERSONAL;
+
+	/** true면 startsAt은 시작일 00:00, endsAt은 종료일 다음 날 00:00이다. */
+	@Column(name = "all_day", nullable = false)
+	private boolean allDay;
 
 	@Version
 	@Column(nullable = false)
@@ -108,7 +118,9 @@ public class Event {
 	}
 
 	public void update(String title, Instant startsAt, Instant endsAt, String timezone, String description,
-			String location) {
+			String location, EventCategory category, boolean allDay) {
+		this.category = category;
+		this.allDay = allDay;
 		this.title = title;
 		this.startsAt = startsAt;
 		this.endsAt = endsAt;
@@ -179,6 +191,14 @@ public class Event {
 
 	public String getLocation() {
 		return location;
+	}
+
+	public EventCategory getCategory() {
+		return category;
+	}
+
+	public boolean isAllDay() {
+		return allDay;
 	}
 
 	public Long getVersion() {

@@ -19,6 +19,7 @@ import com.planit.analysis.AnalysisCandidate.CandidateRecurrence;
 import com.planit.analysis.AnalysisDtos.CandidateError;
 import com.planit.analysis.analyzer.AnalyzerResult.CandidateDraft;
 import com.planit.analysis.analyzer.AnalyzerResult.RecurrenceDraft;
+import com.planit.event.EventCategory;
 import com.planit.event.EventService.NewEventData;
 import com.planit.event.RecurrenceRule;
 
@@ -178,7 +179,8 @@ final class CandidateRules {
 
 		ZonedDateTime start;
 		ZonedDateTime end;
-		if (f.startTime() == null && f.endTime() == null) {
+		boolean allDay = f.startTime() == null && f.endTime() == null;
+		if (allDay) {
 			// 시간이 없으면 종일 일정: 시작일 00:00부터 종료일 다음 날 00:00까지
 			start = startDate.atStartOfDay(zone);
 			end = endDate.plusDays(1).atStartOfDay(zone);
@@ -215,7 +217,7 @@ final class CandidateRules {
 					"반복 일정이지만 반복 규칙이 없습니다. 규칙을 입력하거나 반복하지 않는 일정으로 바꾸세요.");
 		}
 		return new NewEventData(f.title().trim(), start.toInstant(), end.toInstant(), f.timezone(), f.description(),
-				f.location(), f.materials(), rule);
+				f.location(), f.materials(), rule, EventCategory.PERSONAL, allDay);
 	}
 
 	static boolean isValidZone(String timezone) {

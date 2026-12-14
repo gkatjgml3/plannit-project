@@ -356,7 +356,11 @@ class AnalysisApiTest extends ApiTestSupport {
 				.andExpect(jsonPath("$[0].checklist[1].content").value("물"))
 				.andExpect(jsonPath("$[0].recurrence").doesNotExist())
 				.andExpect(jsonPath("$[0].teamId").doesNotExist())
+				.andExpect(jsonPath("$[0].allDay").value(false))
+				.andExpect(jsonPath("$[0].category").value("PERSONAL"))
 				// 시간이 없는 후보는 종일 일정으로 저장된다.
+				.andExpect(jsonPath("$[1].allDay").value(true))
+				.andExpect(jsonPath("$[1].category").value("PERSONAL"))
 				.andExpect(jsonPath("$[1].title").value("방학식"))
 				.andExpect(jsonPath("$[1].startsAt").value("2026-12-24T00:00:00+09:00"))
 				.andExpect(jsonPath("$[1].endsAt").value("2026-12-25T00:00:00+09:00"));

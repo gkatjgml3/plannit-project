@@ -4,7 +4,9 @@ import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -59,7 +61,8 @@ public class EventService {
 
 	/** 검증을 마친 새 일정 값. 분석 확정처럼 다른 기능에서 일정을 만들 때도 쓴다. */
 	public record NewEventData(String title, Instant startsAt, Instant endsAt, String timezone, String description,
-			String location, List<String> checklist, RecurrenceRule recurrence) {
+			String location, List<String> checklist, RecurrenceRule recurrence, EventCategory category,
+			boolean allDay) {
 	}
 
 	/**
@@ -73,7 +76,8 @@ public class EventService {
 		NewEventData data = validate(request);
 		String requestId = normalizeRequestId(idempotencyKey);
 		String fingerprint = RequestFingerprint.of(teamId, data.title(), data.startsAt(), data.endsAt(),
-				data.timezone(), data.description(), data.location(), data.checklist(), data.recurrence());
+				data.timezone(), data.description(), data.location(), data.checklist(), data.recurrence(),
+				data.category(), data.allDay());
 
 		if (requestId != null) {
 			Optional<Event> existing = events.findByCreatedByAndRequestId(userId, requestId);
@@ -112,7 +116,7 @@ public class EventService {
 	private Event insert(Long userId, Long teamId, NewEventData data, String requestId, String fingerprint) {
 		Event event = new Event(teamId, userId, requestId, fingerprint);
 		event.update(data.title(), data.startsAt(), data.endsAt(), data.timezone(), data.description(),
-				data.location());
+				data.location(), data.category(), data.allDay());
 		event.setRecurrence(data.recurrence());
 		Event saved = events.saveAndFlush(event);
 		saveChecklist(saved.getId(), data.checklist());
@@ -203,7 +207,7 @@ public class EventService {
 		}
 		Instant previousStart = event.getStartsAt();
 		event.update(data.title(), data.startsAt(), data.endsAt(), data.timezone(), data.description(),
-				data.location());
+				data.location(), data.category(), data.allDay());
 		event.setRecurrence(data.recurrence());
 		event.touch();
 		Event saved = events.saveAndFlush(event);
@@ -299,19 +303,40 @@ public class EventService {
 				.toList();
 	}
 
-	/** 입력값: 요청 / 출력값: 검증한 일정 값 / 기능: 시간대·시작<종료·반복 규칙을 검사하고 준비물 공백을 정리한다. */
+	/**
+	 * 입력값: 요청 / 출력값: 검증한 일정 값
+	 * 기능: 시간대·분류·시작<종료·반복 규칙을 검사하고 준비물 공백을 정리한다.
+	 * allDay가 true면 시각 부분을 버리고 시작일 00:00 ~ 종료일 다음 날 00:00으로 맞춘다(이미지 분석 확정과 같은 규칙).
+	 * 응답으로 받은 종일 일정 값을 그대로 다시 보내도 하루씩 늘지 않도록, 종료 시각이 종료일 00:00이고
+	 * 시작일보다 뒤 날짜면 이미 "다음 날 00:00" 형태로 보고 하루를 뺀 날짜를 종료일로 쓴다.
+	 */
 	private NewEventData validate(EventRequest request) {
 		ZoneId zone = parseZone(request.timezone());
+		EventCategory category = EventCategory.parse(request.category());
+		boolean allDay = Boolean.TRUE.equals(request.allDay());
 		Instant startsAt = request.startsAt().toInstant();
 		Instant endsAt = request.endsAt().toInstant();
-		if (!endsAt.isAfter(startsAt)) {
+		if (allDay) {
+			LocalDate startDate = startsAt.atZone(zone).toLocalDate();
+			ZonedDateTime endLocal = endsAt.atZone(zone);
+			LocalDate endDate = endLocal.toLocalDate();
+			if (endLocal.toLocalTime().equals(LocalTime.MIDNIGHT) && endDate.isAfter(startDate)) {
+				endDate = endDate.minusDays(1);
+			}
+			if (endDate.isBefore(startDate)) {
+				throw ApiException.badRequest("INVALID_TIME_RANGE", "종료 날짜는 시작 날짜보다 빠를 수 없습니다.");
+			}
+			startsAt = startDate.atStartOfDay(zone).toInstant();
+			endsAt = endDate.plusDays(1).atStartOfDay(zone).toInstant();
+		}
+		else if (!endsAt.isAfter(startsAt)) {
 			throw ApiException.badRequest("INVALID_TIME_RANGE", "종료 시간은 시작 시간보다 늦어야 합니다.");
 		}
 		List<String> checklist = request.checklist() == null ? List.of()
 				: request.checklist().stream().map(String::trim).toList();
 		RecurrenceRule recurrence = parseRecurrence(request.recurrence(), startsAt.atZone(zone).toLocalDate());
 		return new NewEventData(request.title().trim(), startsAt, endsAt, request.timezone(), request.description(),
-				request.location(), checklist, recurrence);
+				request.location(), checklist, recurrence, category, allDay);
 	}
 
 	private static RecurrenceRule parseRecurrence(RecurrenceRequest request, LocalDate startDate) {
