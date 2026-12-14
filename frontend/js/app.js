@@ -41,6 +41,7 @@ const state = {
   selectedDate: deviceTodayKey,
   homeFilter: "all",
   addMenuOpen: false,
+  toast: "",
   calendarFilter: "all",
   notificationFilter: "all",
   // 알림 목록은 곧 서버의 /api/notifications 응답으로 바뀐다. isRead는 서버 값으로 그대로 교체할 수 있는 항목 필드다.
@@ -408,6 +409,19 @@ function renderTermsDetailDialog() {
   if (!state.termsDetail) return "";
   const isService = state.termsDetail === "service";
   return `<div class="sheet-scrim" data-action="close-terms-detail"></div><section class="terms-detail-dialog" role="dialog" aria-modal="true"><div class="sheet-title-row"><h2>${isService ? "서비스 이용약관" : "개인정보 수집·이용 동의"}</h2><button type="button" data-action="close-terms-detail">${icon("close")}</button></div><div class="terms-detail-copy">${isService ? `<h3>PLANIT 서비스 이용</h3><p>PLANIT은 이미지 속 일정 정보를 분석해 사용자가 확인·수정하고 캘린더에 등록하도록 돕습니다.</p><h3>분석 결과 확인</h3><p>이미지 분석 결과는 자동으로 확정되지 않으며, 등록 전 사용자가 내용과 날짜를 확인해야 합니다.</p>` : `<h3>수집 항목</h3><p>계정 식별에는 아이디와 이메일을 사용합니다. 사용자가 입력한 프로필과 일정 정보는 해당 기능에 사용합니다.</p><h3>이용 목적</h3><p>회원 기능, 일정 관리, 알림과 그룹 공유 기능 제공을 위해 사용합니다.</p>`}</div><button class="primary-button" type="button" data-action="agree-detail-term" data-term="${state.termsDetail}">확인하고 동의</button></section>`;
+}
+
+// 입력값: 화면 아래에 잠깐 보여 줄 안내 문구
+// 출력값: 없음
+// 기능: 안내 토스트를 띄우고 2초 뒤 자동으로 없앤다. 연속으로 누르면 마지막 안내 기준으로 사라진다.
+let toastTimer = null;
+function showToast(message) {
+  state.toast = message;
+  window.clearTimeout?.(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    state.toast = "";
+    renderApp();
+  }, 2000);
 }
 
 // 입력값: 없음
@@ -1839,6 +1853,9 @@ function renderMy() {
 // 출력값: 설정 화면의 공통 메뉴 행 HTML 문자열
 // 기능: 설정 항목을 같은 정렬과 터치 영역으로 표시한다.
 function renderSettingsRow(title, value, action, view = "") {
+  // 동작이 없는 행: 값이 있으면 누를 수 없는 표시용 행, 값이 없으면 누르면 "준비 중" 안내를 보여 준다.
+  if (action === "noop" && value) return `<div class="settings-row is-static"><span>${title}</span><em>${value}</em></div>`;
+  if (action === "noop") action = "show-coming-soon";
   const viewAttribute = view ? ` data-${action === "open-timetable-settings" ? "tab" : "view"}="${view}"` : "";
   return `<button class="settings-row" type="button" data-action="${action}"${viewAttribute}><span>${title}</span><em>${value || ""}</em>${icon("chevron")}</button>`;
 }
@@ -2299,7 +2316,7 @@ function renderApp() {
     groupDetail: renderGroupDetail,
   };
   persistTemporaryData();
-  app.innerHTML = (views[state.currentView] ?? renderHome)();
+  app.innerHTML = (views[state.currentView] ?? renderHome)() + (state.toast ? `<div class="toast" role="status">${escapeAttribute(state.toast)}</div>` : "");
   if (scrollTop !== undefined) app.querySelector(scrollSelector).scrollTop = scrollTop;
   app.querySelector?.('[role="dialog"][tabindex="-1"]')?.focus({ preventScroll: true });
   if (state.currentView === "camera" && state.camera?.stream) {
@@ -2697,6 +2714,7 @@ function handleClick(event) {
     state.homeFilter = "all";
     state.addMenuOpen = false;
   }
+  if (action === "show-coming-soon") showToast("준비 중이에요");
   if (action === "toggle-add-menu") state.addMenuOpen = !state.addMenuOpen;
 
   if (action === "navigate") {

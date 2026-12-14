@@ -527,3 +527,17 @@ test("시간표의 + 버튼은 사진으로 추가와 직접 입력 메뉴를 �
   click("close-class-editor");
   assert.match(root.innerHTML, /timetable-add-menu/u);
 });
+
+test("설정의 동작 없는 행은 표시용으로 바꾸고 준비 중인 항목은 안내 토스트를 보여 준다", () => {
+  const { root, evaluate, click, timers } = createApp();
+  click("navigate", { view: "settings" });
+  assert.equal((root.innerHTML.match(/settings-row is-static/gu) ?? []).length, 5);
+  assert.equal((root.innerHTML.match(/data-action="show-coming-soon"/gu) ?? []).length, 4);
+  assert.doesNotMatch(root.innerHTML, /data-action="noop"/u);
+  assert.doesNotMatch(root.innerHTML, /class="toast"/u);
+  click("show-coming-soon");
+  assert.match(root.innerHTML, /class="toast" role="status">준비 중이에요/u);
+  timers.at(-1)();
+  assert.equal(evaluate("state.toast"), "");
+  assert.doesNotMatch(root.innerHTML, /class="toast"/u);
+});

@@ -6192,3 +6192,21 @@ textarea {
 .home-scroll {
   padding-bottom: 96px;
 }
+
+.settings-row.is-static {
+  cursor: default;
+}
+
+.toast {
+  position: absolute;
+  bottom: calc(var(--bottom-nav-height) + 16px);
+  left: 50%;
+  z-index: 60;
+  padding: 11px 18px;
+  border-radius: 999px;
+  color: var(--white);
+  background: rgba(41, 36, 56, 0.92);
+  font-size: 14px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
