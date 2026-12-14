@@ -99,6 +99,7 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | POST | `/api/teams/{teamId}/events` | 팀 일정 생성 |
 | GET | `/api/timetable` | 내 시간표 (저장된 것이 없으면 빈 시간표) |
 | PUT | `/api/timetable` | 시간표 전체 교체 |
+| POST | `/api/timetable/extract` | 시간표 사진을 AI로 읽기(multipart `image`, 저장하지 않음, 응답까지 오래 걸릴 수 있음) |
 | POST | `/api/analyses` | 이미지 분석 요청 → 202 (multipart: `image`, 선택 `teamId`, 선택 `timezone`) |
 | GET | `/api/analyses/{id}` | 분석 상태와 일정 후보 조회 |
 | PUT | `/api/analyses/{id}/candidates/{candidateId}` | 후보 수정 |
@@ -177,6 +178,34 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 ### 시간표
 
 - 사용자마다 시간표 하나를 저장합니다(`timetables`, 검증한 내용을 JSON으로 저장). `GET /api/timetable`은 저장된 것이 없으면 `classes: []`, `periodTimes: []`, `lunchTime: null`, `routineTimes`의 각 항목 `null`, `updatedAt: null`인 빈 시간표를 `200`으로 돌려줍니다. `PUT /api/timetable`은 통째로 교체하며 빠진 항목은 비어 있는 것으로 저장합니다.
+
+### 시간표 사진 읽기 (`POST /api/timetable/extract`)
+
+시간표 사진을 서버에서 Gemini로 읽어 돌려줍니다(브라우저 OCR 대신). **시간표를 저장하지 않으며**, 사용자가 결과를 확인·고친 뒤 `PUT /api/timetable`로 저장합니다. **이미지는 저장하지 않고** 메모리에서만 쓰며, 이미지·AI 원문 응답·키는 로그에 남기지 않습니다.
+
+- 요청: 로그인 필요, `multipart/form-data`의 `image` 파일(JPEG·PNG·WEBP, 10MB 이하. 형식은 파일 앞부분으로 확인). 일정 사진 분석(`/api/analyses`)과 달리 **동기 응답**이라 Gemini가 끝날 때까지(최대 AI 제한 시간, 기본 60초) 기다립니다. 프론트는 로딩 표시를 하고 최대 90초까지 기다리세요.
+- 사용 분석기는 일정 분석과 같은 규칙입니다(`AI_ANALYZER`, local은 `auto`). 키가 없어 `fake`가 골라지면 이미지와 상관없이 고정 시간표(33개 수업)를 돌려줍니다.
+- 응답 `200`:
+
+```json
+{
+  "classes": [{"day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "uncertain": false}],
+  "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}],
+  "lunchTime": {"start": "12:10", "end": "13:00"},
+  "routineTimes": {
+    "morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+    "cleaning": null,
+    "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}
+  },
+  "warnings": ["수요일 6~7교시가 한 칸으로 합쳐져 있어요"]
+}
+```
+
+- `day`는 `MON`~`FRI`, `period`는 1~10. 비어 있는 칸은 `classes`에 없습니다. 읽지 못한 값은 지어내지 않고 비우거나 `uncertain: true`로 표시합니다. 요일 머리글·시간 열·조회/점심/청소/종례 줄은 `classes`가 아니라 `periodTimes`, `lunchTime`, `routineTimes`에만 들어가며, 보이지 않으면 빈 배열 또는 `null`입니다.
+- 여러 교시에 걸친 병합 칸은 걸친 교시마다 같은 `title`로 한 항목씩 들어가고 `warnings`로 알립니다. 과목명 뒤 괄호(예: `공통국어(이)`)는 그대로 둡니다.
+- 서버가 응답을 한 번 더 검증합니다. `day`·`period` 범위, 시각 형식과 시작<종료를 확인하고, 같은 요일·교시에 칸이 둘이면 앞의 것만 남기며(경고), 50자를 넘는 제목은 자르지 않고 `uncertain: true`로 둡니다. 검증을 통과하지 못한 항목은 버리고 개수를 `warnings`에 남깁니다.
+- 표가 아니거나 아무것도 읽지 못해도 `200`으로 `classes: []`와 `warnings` 안내를 돌려줍니다.
+- 오류(`{"code","message"}`): `400 INVALID_IMAGE`(파일 없음·비어 있음·형식·10MB 초과), `504 AI_TIMEOUT`(제한 시간 초과), `502 AI_PROVIDER_ERROR`(연결 실패·4xx·5xx·할당량 초과), `502 AI_INVALID_RESPONSE`(AI 응답 형식 오류). 인증이 없으면 `401`. 모두 다시 시도할 수 있습니다.
 - 모양은 프론트의 `state.timetable`·`periodTimes`·`lunchTime`·`routineTimes`와 같고(`classes`가 `timetable`), 요일만 `MON`~`FRI` 코드입니다(프론트 월·화·수·목·금 ↔ MON~FRI).
 - **새 프론트 구조**: `periodTimes`의 각 항목은 `{period, start, end, label, isAfterSchool}`(방과후는 `{period: 8, label: "방과후", isAfterSchool: true}`), 수업은 선택 필드 `fixedTime: {start, end}`(방과후 고정 시간)을 가질 수 있고 없으면 `null`입니다. `label`을 비우면 `""`, `isAfterSchool`을 빼면 `false`로 저장됩니다. 라벨 기능 이전에 저장된 시간표도 같은 모양으로 돌려줍니다. `fixedTime`은 `HH:mm` 형식이며 시작이 종료보다 빨라야 합니다(`400 INVALID_TIME_RANGE`). 수업 색상(`color`)은 선택이라 새 프론트처럼 빼도 됩니다(기본 `violet`).
 - **방과후 중복 규칙**: `isAfterSchool` 교시(없어도 8교시는 방과후로 봄)에는 같은 요일에 **과목명이 다른** 수업을 여러 개 둘 수 있습니다(공백·대소문자 무시하고 같은 과목명이면 `TIMETABLE_DUPLICATE_CLASS`). 수업은 최대 100개입니다.
