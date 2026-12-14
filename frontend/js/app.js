@@ -434,6 +434,7 @@ function renderLogin() {
       <form class="auth-form" data-form="login" novalidate>
         ${renderAccountFields(state.login)}
         ${renderAccountPassword("login")}
+        ${state.authError ? `<p class="auth-email-error auth-form-error" role="alert">${escapeAttribute(state.authError)}</p>` : ""}
         <button class="primary-button" type="submit" ${isLoginReady() ? "" : "disabled"}>로그인</button>
         <button class="forgot-button" type="button" data-action="open-password-reset">비밀번호를 잊으셨나요?</button>
       </form>
@@ -456,6 +457,7 @@ function renderSignup() {
       <form class="auth-form" data-form="signup" novalidate>
         ${renderAccountFields(state.signup)}
         ${renderAccountPassword("signup")}
+        ${state.signupError ? `<p class="auth-email-error auth-form-error" role="alert">${escapeAttribute(state.signupError)}</p>` : ""}
         <button class="primary-button" type="submit" ${isSignupValid() ? "" : "disabled"}>다음</button>
       </form>
     </section>
@@ -693,7 +695,7 @@ function renderHome() {
     <section class="screen home-screen">
       <div class="home-scroll" ${menuOpen ? "inert" : ""}>
         <header class="home-toolbar">
-          <p class="home-greeting">안녕하세요, 서희님!</p>
+          <p class="home-greeting">안녕하세요, ${escapeAttribute(getGreetingName())}님!</p>
           <h1>${heading}</h1>
           <button type="button" data-action="navigate" data-view="notifications" aria-label="알림">${icon("bell")}</button>
         </header>
@@ -1970,7 +1972,7 @@ function renderSettings() {
 // 기능: 이름·이메일·학교·학년과 관심 일정 유형을 수정하게 한다.
 function renderProfileEdit() {
   const { name, username, email, school, grade } = state.profile;
-  return `<section class="screen profile-edit-screen"><header class="board-page-header"><button type="button" data-action="navigate" data-view="settings">${icon("back")}<span>설정</span></button><h1>프로필 편집</h1><button class="header-text-button is-strong" type="submit" form="profile-form">저장</button></header><form id="profile-form" class="profile-edit-form" data-form="profile"><span class="large-avatar">${escapeAttribute((name.trim() || username || "플랜잇").slice(0, 1))}</span><button class="photo-change-button" type="button">사진 변경</button><section class="form-section-card"><label><span>이름</span><input name="name" value="${escapeAttribute(name)}" placeholder="${escapeAttribute(username || "이름 입력")}" /></label><label><span>이메일</span><input name="email" type="email" value="${escapeAttribute(email)}" placeholder="이메일 입력" /></label><label><span>학교</span><input name="school" value="${escapeAttribute(school)}" placeholder="학교 입력" /></label><label><span>학년</span><select name="grade"><option value="">미설정</option>${["1학년", "2학년", "3학년"].map((item) => `<option ${grade === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></section><fieldset><legend>관심 일정 유형</legend><div class="interest-chips"><button class="is-selected" type="button">${icon("check")} 시험</button><button class="is-selected" type="button">${icon("check")} 수행평가</button><button type="button">과제</button><button class="is-selected" type="button">${icon("check")} 동아리</button></div></fieldset><section class="settings-card">${renderSettingsRow("비밀번호 변경", "", "noop")}<button class="delete-account-button" type="button">회원 탈퇴</button></section><button class="primary-button" type="submit">변경사항 저장</button></form></section>`;
+  return `<section class="screen profile-edit-screen"><header class="board-page-header"><button type="button" data-action="navigate" data-view="settings">${icon("back")}<span>설정</span></button><h1>프로필 편집</h1><button class="header-text-button is-strong" type="submit" form="profile-form">저장</button></header><form id="profile-form" class="profile-edit-form" data-form="profile"><span class="large-avatar">${escapeAttribute((name.trim() || username || "플랜잇").slice(0, 1))}</span><button class="photo-change-button" type="button">사진 변경</button><section class="form-section-card"><label><span>이름</span><input name="name" value="${escapeAttribute(name)}" placeholder="${escapeAttribute(username || "이름 입력")}" /></label><label><span>이메일</span><input name="email" type="email" value="${escapeAttribute(email)}" placeholder="이메일 입력" ${api ? "readonly" : ""} /></label><label><span>학교</span><input name="school" value="${escapeAttribute(school)}" placeholder="학교 입력" /></label><label><span>학년</span><select name="grade"><option value="">미설정</option>${["1학년", "2학년", "3학년"].map((item) => `<option ${grade === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></section><fieldset><legend>관심 일정 유형</legend><div class="interest-chips"><button class="is-selected" type="button">${icon("check")} 시험</button><button class="is-selected" type="button">${icon("check")} 수행평가</button><button type="button">과제</button><button class="is-selected" type="button">${icon("check")} 동아리</button></div></fieldset><section class="settings-card">${renderSettingsRow("비밀번호 변경", "", "noop")}<button class="delete-account-button" type="button">회원 탈퇴</button></section><button class="primary-button" type="submit">변경사항 저장</button></form></section>`;
 }
 
 // 입력값: 없음
@@ -2376,6 +2378,134 @@ function initializeProfile(username, email = "") {
 }
 
 // 입력값: 없음
+// 출력값: 홈 인사에 쓸 이름
+// 기능: 서버 연동 모드에서는 내 프로필 이름을, 로컬 미리보기에서는 기본 이름을 쓴다.
+function getGreetingName() {
+  const name = state.profile.name.trim() || state.profile.username;
+  return name || (api ? "" : "서희");
+}
+
+// 입력값: GET /api/users/me 응답
+// 출력값: 없음
+// 기능: 서버의 내 정보를 화면의 프로필 상태로 옮긴다.
+function applyProfile(me) {
+  state.profile = { id: me.id, username: me.username || "", name: me.name || "", email: me.email || "", school: me.school || "", grade: me.grade || "" };
+}
+
+// 입력값: 서버 내 정보
+// 출력값: 없음
+// 기능: 로그인·가입·새로고침 복원 뒤 프로필을 적용하고 홈 데이터를 불러온다.
+async function enterApp(me) {
+  applyProfile(me);
+  state.login = { username: "", password: "" };
+  state.signup = { username: "", email: "", password: "" };
+  state.passwordVisibility = { login: false, signup: false };
+  state.authError = "";
+  state.signupError = "";
+  state.selectedDate = deviceTodayKey;
+  state.currentView = "home";
+  await runServerTask(loadAllData, { retry: loadAllData });
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 입력한 아이디와 비밀번호로 서버에 로그인하고 틀리면 로그인 화면에 이유를 보인다.
+async function loginWithServer() {
+  const { username, password } = state.login;
+  state.authError = "";
+  const me = await runServerTask(() => api.login(username.trim(), password), {
+    onError: (error) => {
+      state.authError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  if (me) await enterApp(me);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 약관 동의 내용과 함께 회원가입을 요청하고 성공하면 바로 로그인한다. 실패하면 가입 화면에 이유를 보인다.
+async function signupWithServer() {
+  if (!isSignupValid() || !state.terms.service || !state.terms.privacy) return;
+  const { username, email, password } = state.signup;
+  state.signupError = "";
+  const agreements = { service: state.terms.service, privacy: state.terms.privacy, notification: state.terms.notification };
+  const me = await runServerTask(() => api.signup({ username: username.trim(), email: email.trim(), password, agreements }), {
+    onError: (error) => {
+      state.signupError = planitApi.getErrorMessage(error);
+      state.currentView = "signup";
+      return true;
+    },
+  });
+  if (me) await enterApp(me);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 서버에 로그아웃을 알리고 화면의 개인 데이터를 모두 비운다.
+async function logoutFromServer() {
+  await api.logout();
+  resetServerData();
+  state.currentView = "login";
+  state.login = { username: "", password: "" };
+  state.passwordVisibility.login = false;
+  state.groupShareOpen = false;
+  state.groupLeaveOpen = false;
+  state.dataStatus = { loading: 0, error: "" };
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 이름·학교·학년을 서버에 저장하고 실패하면 서버의 값으로 되돌린다.
+async function saveProfileToServer() {
+  const { name, school, grade } = state.profile;
+  const saved = await runServerTask(async () => {
+    const me = await api.updateMe({ name: name.trim() || state.profile.username, school: school.trim(), grade });
+    applyProfile(me);
+    return true;
+  }, {
+    onError: (error) => {
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      void api.getMe().then((me) => { applyProfile(me); renderApp(); }).catch(() => {});
+      return false;
+    },
+  });
+  if (saved) state.currentView = "settings";
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 새로고침해도 저장된 리프레시 토큰으로 로그인 상태를 복원한다. 서버가 꺼져 있으면 안내만 띄운다.
+async function bootstrapSession() {
+  if (!api.hasSession()) return;
+  state.booting = true;
+  renderApp();
+  try {
+    const me = await api.restoreSession();
+    if (me) await enterApp(me);
+  } catch (error) {
+    state.dataStatus.error = planitApi.getErrorMessage(error);
+  } finally {
+    state.booting = false;
+    renderApp();
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 로그인 직후 시간표·그룹·일정·알림을 서버에서 한 번에 불러온다.
+async function loadAllData() {
+  await loadServerData();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 이 단계에서 서버 데이터 불러오기 항목이 추가될 자리(일정·시간표·그룹·알림 단계에서 채운다).
+async function loadServerData() {}
+
+// 입력값: 없음
 // 출력값: 없음
 // 기능: 현재 화면 상태에 맞는 화면을 앱 프레임 안에 렌더링한다.
 function renderApp() {
@@ -2500,6 +2630,11 @@ function handleInput(event) {
 
   const { form: formName } = form.dataset;
   if (["login", "signup", "passwordReset"].includes(formName)) {
+    if (api && (state.authError || state.signupError)) {
+      state.authError = "";
+      state.signupError = "";
+      form.querySelector?.(".auth-form-error")?.remove();
+    }
     state[formName][input.name] = input.value;
     syncAccountForm(form);
     return;
@@ -2569,6 +2704,11 @@ function handleSubmit(event) {
     return;
   }
 
+  if (form.dataset.form === "login" && isLoginReady() && api) {
+    void loginWithServer();
+    return;
+  }
+
   if (form.dataset.form === "login" && isLoginReady()) {
     const username = state.login.username.trim();
     if (state.profile.username !== username) initializeProfile(username);
@@ -2588,6 +2728,11 @@ function handleSubmit(event) {
   if (form.dataset.form === "passwordReset" && isPasswordResetValid()) {
     state.passwordReset.confirmed = true;
     renderApp();
+    return;
+  }
+
+  if (form.dataset.form === "profile" && api) {
+    void saveProfileToServer();
     return;
   }
 
@@ -2789,6 +2934,11 @@ function handleClick(event) {
   if (action === "agree-detail-term") {
     state.terms[target.dataset.term] = true;
     state.termsDetail = null;
+  }
+
+  if (action === "complete-signup" && api) {
+    void signupWithServer();
+    return;
   }
 
   if (action === "complete-signup" && isSignupValid() && state.terms.service && state.terms.privacy) {
@@ -3080,6 +3230,10 @@ function handleClick(event) {
     const notification = state.notifications.find((item) => item.id === Number(target.dataset.notificationId));
     if (notification) notification.isRead = true;
   }
+  if (action === "logout" && api) {
+    void logoutFromServer();
+    return;
+  }
   if (action === "logout") {
     state.currentView = "login";
     state.login.password = "";
@@ -3226,5 +3380,10 @@ app.addEventListener("dragleave", handleDragLeave);
 app.addEventListener("drop", handleDrop);
 app.addEventListener("submit", handleSubmit);
 app.addEventListener("click", handleClick);
-restoreTemporaryData();
+if (api) {
+  resetServerData();
+  void bootstrapSession();
+} else {
+  restoreTemporaryData();
+}
 renderApp();
