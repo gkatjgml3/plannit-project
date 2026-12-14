@@ -523,4 +523,7 @@ test("시간표의 + 버튼은 사진으로 추가와 직접 입력 메뉴를 �
   click("add-class");
   assert.equal(evaluate("state.classEditorOpen"), true);
   assert.equal(evaluate("state.addMenuOpen"), false);
+  assert.doesNotMatch(root.innerHTML, /timetable-add-menu/u);
+  click("close-class-editor");
+  assert.match(root.innerHTML, /timetable-add-menu/u);
 });

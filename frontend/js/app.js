@@ -801,13 +801,13 @@ function renderTimetable() {
       </div>
       <div ${menuOpen || state.classEditorOpen ? "inert" : ""}>${renderBottomNav("timetable")}</div>
       ${menuOpen ? '<div class="sheet-scrim home-menu-shade" data-action="toggle-add-menu"></div>' : ""}
-      <div class="home-add-menu timetable-add-menu">
+      ${state.classEditorOpen ? "" : `<div class="home-add-menu timetable-add-menu">
         <div class="home-add-options" id="timetable-add-options" role="group" aria-label="수업 추가 방법" ${menuOpen ? "" : "hidden"}>
           <button type="button" data-action="open-timetable-import">${icon("image")}사진으로 추가</button>
           <button type="button" data-action="add-class">${icon("pencil")}직접 입력</button>
         </div>
         <button class="home-add-button" type="button" data-action="toggle-add-menu" aria-label="${menuOpen ? "수업 추가 메뉴 닫기" : "수업 추가"}" aria-controls="timetable-add-options" aria-expanded="${menuOpen}">${icon(menuOpen ? "close" : "plus")}</button>
-      </div>
+      </div>`}
       ${renderClassEditor()}
     </section>`;
 }
