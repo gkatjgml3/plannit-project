@@ -2114,22 +2114,16 @@ function updateEventGroups(item, selectedIds) {
 // 출력값: 해당 초대 코드의 그룹
 // 기능: 대소문자와 앞뒤 공백을 정리해 초대 대상을 찾는다.
 function findInvitedGroup(value) {
-  let code = value.trim();
-  if (/^https?:\/\//i.test(code)) {
-    try {
-      const url = new URL(code);
-      code = url.searchParams.get("invite") || url.searchParams.get("code") || url.hash.replace(/^#(?:invite=)?/i, "");
-    } catch {
-      return undefined;
-    }
-  }
-  return state.groups.find((group) => group.code.toUpperCase() === code.trim().toUpperCase());
+  const code = parseInviteCode(value);
+  if (!code) return undefined;
+  return state.groups.find((group) => group.code.toUpperCase() === code.toUpperCase());
 }
 
 // 입력값: 그룹
 // 출력값: 표시 이름과 소유자 여부가 있는 구성원 목록
 // 기능: 예시 구성원과 이 브라우저에서 참여한 계정을 함께 표시한다.
 function getGroupRoster(group) {
+  if (group.roster) return [...group.roster].sort((first, second) => Number(second.owner) - Number(first.owner));
   const sample = group.members.map((name, index) => ({ name, owner: group.ownerUsername == null && index === 0 }));
   const members = (group.localMembers ?? []).map(({ username, name }) => ({ name, owner: group.ownerUsername === username }));
   return [...members, ...sample].sort((first, second) => Number(second.owner) - Number(first.owner));
@@ -2225,6 +2219,8 @@ function renderGroupCreate() {
           <label class="inline-card-row"><span>그룹 일정 기본 알림</span><select name="alarm">${["알림 없음", "10분 전", "30분 전", "1시간 전"].map((alarm) => `<option ${draft.alarm === alarm ? "selected" : ""}>${alarm}</option>`).join("")}</select></label>
         </details>
         <p class="group-create-note">만들면 친구에게 공유할 초대 코드가 생겨요.</p>
+        <p class="group-error" role="alert" ${state.groupError ? "" : "hidden"}>${escapeAttribute(state.groupError)}</p>
+        <p class="submit-hint group-submit-hint" ${draft.name.trim() ? "hidden" : ""}>그룹 이름을 입력하면 만들 수 있어요.</p>
         <button class="primary-button" type="submit" ${draft.name.trim() ? "" : "disabled"}>만들기</button>
       </form>
     `;
@@ -2249,6 +2245,7 @@ function renderGroupJoin() {
         <label class="board-input-card"><span>초대 코드 또는 링크</span><input name="code" value="${escapeAttribute(state.groupDraft.code)}" placeholder="예: PL-7K2M-90" autocapitalize="characters" spellcheck="false" /></label>
         <div data-join-preview aria-live="polite">${renderJoinPreview()}</div>
         <p class="group-error" role="alert" ${state.groupError ? "" : "hidden"}>${escapeAttribute(state.groupError)}</p>
+        <p class="submit-hint group-submit-hint" ${state.groupDraft.code.trim() ? "hidden" : ""}>초대 코드를 입력하면 참여할 수 있어요.</p>
         <button class="primary-button" type="submit" ${state.groupDraft.code.trim() ? "" : "disabled"}>그룹 참여하기</button>
       </form>
     `;
@@ -2504,7 +2501,110 @@ async function bootstrapSession() {
 // 출력값: 없음
 // 기능: 로그인 직후 시간표·그룹·일정·알림을 서버에서 한 번에 불러온다.
 async function loadAllData() {
-  await Promise.all([loadTimetable(), loadEvents(state.selectedDate)]);
+  await Promise.all([loadTimetable(), loadGroups(), loadEvents(state.selectedDate)]);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 내가 속한 그룹과 구성원을 서버에서 받아 화면의 그룹 목록으로 바꾸고 일정과 다시 연결한다.
+async function loadGroups() {
+  const teams = await api.listTeams();
+  const memberLists = await Promise.all(teams.map((team) => api.listTeamMembers(team.id).catch(() => [])));
+  state.groups = teams.map((team, index) => serverMappers.groupFromServer(team, memberLists[index], state.groups.find(({ id }) => id === team.id)));
+  linkGroupEvents();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 지금 보던 달을 기준으로 일정을 다시 불러온다(그룹 참여·탈퇴로 보이는 일정이 달라질 때 쓴다).
+async function reloadEvents() {
+  await loadEvents(state.eventWindowCenter ? `${state.eventWindowCenter}-01` : state.selectedDate);
+}
+
+// 입력값: 초대 코드 또는 초대 링크 문자열
+// 출력값: 앞뒤 공백을 뺀 초대 코드 (링크면 안의 코드)
+// 기능: 링크의 invite·code 값이나 # 뒤 코드를 꺼내 코드 입력과 같은 방식으로 다룬다.
+function parseInviteCode(value) {
+  let code = value.trim();
+  if (/^https?:\/\//i.test(code)) {
+    try {
+      const url = new URL(code);
+      code = url.searchParams.get("invite") || url.searchParams.get("code") || url.hash.replace(/^#(?:invite=)?/i, "");
+    } catch {
+      return "";
+    }
+  }
+  return code.trim();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 입력한 이름과 설명으로 그룹을 만들고 초대 코드가 보이는 그룹 설정 탭을 연다.
+async function createGroupOnServer() {
+  const draft = state.groupDraft;
+  state.groupError = "";
+  let team = null;
+  const created = await runServerTask(async () => {
+    team = await api.createTeam({ name: draft.name.trim(), description: draft.description.trim(), color: "violet" });
+    await loadGroups();
+    return true;
+  }, {
+    onError: (error) => {
+      state.groupError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  const group = created ? state.groups.find(({ id }) => id === team.id) : null;
+  if (!group) return;
+  Object.assign(group, { type: draft.type, icon: draft.icon });
+  showGroupDetail(group);
+  state.groupDetailTab = "info";
+  state.groupDraft = createGroupDraft();
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 초대 코드로 그룹에 참여한다. 없는 코드, 이미 참여한 그룹, 너무 많은 시도는 입력창 아래에 이유를 보인다.
+async function joinGroupOnServer() {
+  state.groupError = "";
+  let team = null;
+  const joined = await runServerTask(async () => {
+    team = await api.joinTeam(parseInviteCode(state.groupDraft.code));
+    await loadGroups();
+    await reloadEvents();
+    return true;
+  }, {
+    onError: (error) => {
+      state.groupError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  const group = joined ? state.groups.find(({ id }) => id === team.id) : null;
+  if (!group) return;
+  showGroupDetail(group);
+  state.groupDraft = createGroupDraft();
+  renderApp();
+}
+
+// 입력값: 나갈 그룹
+// 출력값: 없음
+// 기능: 내 계정을 그룹에서 빼고 목록과 일정을 다시 불러온다.
+async function leaveGroupOnServer(group) {
+  await runServerTask(async () => {
+    await api.leaveTeam(group.id, state.profile.id);
+    state.groupLeaveOpen = false;
+    state.groupNotice = `${group.name} 그룹에서 나왔어요.`;
+    state.currentView = "groups";
+    await loadGroups();
+    await reloadEvents();
+  }, {
+    onError: (error) => {
+      state.groupLeaveOpen = false;
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
 }
 
 // 입력값: 없음
@@ -2865,11 +2965,13 @@ function handleInput(event) {
     state.groupDraft[input.name] = input.value;
     state.groupError = "";
     const joining = state.currentView === "groupJoin";
-    form.querySelector('[type="submit"]').disabled = !(joining ? state.groupDraft.code : state.groupDraft.name).trim();
-    if (joining) {
-      form.querySelector("[data-join-preview]").innerHTML = renderJoinPreview();
-      form.querySelector(".group-error").hidden = true;
-    }
+    const filled = (joining ? state.groupDraft.code : state.groupDraft.name).trim();
+    form.querySelector('[type="submit"]').disabled = !filled;
+    const hint = form.querySelector(".group-submit-hint");
+    if (hint) hint.hidden = Boolean(filled);
+    const groupError = form.querySelector(".group-error");
+    if (groupError) groupError.hidden = true;
+    if (joining) form.querySelector("[data-join-preview]").innerHTML = renderJoinPreview();
   }
 }
 
@@ -3031,6 +3133,14 @@ function handleSubmit(event) {
 
   if (form.dataset.form === "group") {
     const draft = state.groupDraft;
+    if (state.currentView === "groupCreate" && draft.name.trim() && api) {
+      void createGroupOnServer();
+      return;
+    }
+    if (state.currentView === "groupJoin" && draft.code.trim() && api) {
+      void joinGroupOnServer();
+      return;
+    }
     if (state.currentView === "groupCreate" && draft.name.trim()) {
       const id = Math.max(Date.now(), ...state.groups.map((group) => group.id + 1));
       const group = { id, name: draft.name.trim(), description: draft.description.trim(), type: draft.type, icon: draft.icon, alarm: draft.alarm, code: `PL-${id.toString(36).toUpperCase()}`, color: "pink", members: [], localMembers: [getCurrentGroupMember()], ownerUsername: state.profile.username, eventIds: [] };
@@ -3419,6 +3529,7 @@ function handleClick(event) {
   if (action === "open-groups") {
     state.groupNotice = "";
     state.currentView = "groups";
+    if (api) void runServerTask(() => loadGroups().then(reloadEvents), { retry: () => loadGroups() });
   }
   if (action === "open-settings") state.currentView = "settings";
   if (action === "open-terms-info") state.currentView = "termsInfo";
@@ -3469,6 +3580,10 @@ function handleClick(event) {
     if (action === "toggle-current-group-notification") activeGroup.notifications = activeGroup.notifications === false;
     if (action === "leave-group") state.groupLeaveOpen = true;
     if (action === "cancel-leave-group") state.groupLeaveOpen = false;
+    if (action === "confirm-leave-group" && state.groupLeaveOpen && api) {
+      void leaveGroupOnServer(activeGroup);
+      return;
+    }
     if (action === "confirm-leave-group" && state.groupLeaveOpen) {
       restoreGroupMembership(activeGroup);
       activeGroup.localMembers = activeGroup.localMembers.filter(({ username }) => username !== state.profile.username);

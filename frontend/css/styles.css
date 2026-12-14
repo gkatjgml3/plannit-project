@@ -6352,3 +6352,16 @@ textarea {
 .submit-hint[hidden] {
   display: none;
 }
+
+/* 초대 코드 오류는 작은 글씨로 묻히지 않도록 크게 보여 준다. */
+.group-error {
+  margin-top: 12px;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+
+.group-error[hidden] {
+  display: none;
+}

@@ -30,7 +30,7 @@ function createServerApp(routes = {}, { refreshToken = "" } = {}) {
     },
   };
   const context = vm.createContext({
-    Date, URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} }, document: { querySelector: () => root }, window, console,
+    Date, URL: class TestUrl extends URL { static createObjectURL() { return "blob:test"; } static revokeObjectURL() {} }, document: { querySelector: () => root }, window, console,
   });
   vm.runInContext(apiSource, context);
   vm.runInContext(appSource, context);
@@ -257,4 +257,83 @@ test("서버 연동 모드: 시간표 저장이 실패하면 안내를 보이고
   await app.flush();
   assert.match(app.root.innerHTML, /시간표를 저장하지 못했어요. 같은 요일·교시에 수업이 겹쳐요/u);
   assert.equal(app.evaluate("state.timetable.length"), 0);
+});
+
+const team = { id: 2, name: "프로젝트팀", description: "시연 준비", color: "blue", inviteCode: "PLN-76MVMK5Q", myRole: "OWNER" };
+const members = [{ userId: 2, name: "김데모", role: "OWNER" }, { userId: 3, name: "이친구", role: "MEMBER" }];
+
+test("서버 연동 모드: 그룹 목록은 서버의 초대 코드·구성원을 쓰고 공유받은 일정은 그룹 상세에 보인다", async () => {
+  const app = await createLoggedInApp({
+    "GET /api/teams": () => ({ body: [team] }),
+    "GET /api/teams/2/members": () => ({ body: members }),
+    "GET /api/events": () => ({ body: [rawEvent({ id: 8, title: "팀 프로젝트 발표 준비", category: "GROUP", sharedTeamIds: [2], createdBy: 3, sharedToMe: true })] }),
+  });
+  app.click("open-group", { groupId: "2" });
+  assert.match(app.root.innerHTML, /PLN-76MVMK5Q/u);
+  assert.match(app.root.innerHTML, /팀 프로젝트 발표 준비/u);
+  assert.match(app.root.innerHTML, /구성원 2명/u);
+  assert.match(app.root.innerHTML, /이친구/u);
+});
+
+test("서버 연동 모드: 그룹을 만들면 이름·설명을 보내고 초대 코드가 보이는 상세로 간다", async () => {
+  let teams = [];
+  const app = await createLoggedInApp({
+    "GET /api/teams": () => ({ body: teams }),
+    "GET /api/teams/2/members": () => ({ body: [members[0]] }),
+    "POST /api/teams": (body) => { teams = [{ ...team, ...body }]; return { status: 201, body: teams[0] }; },
+  });
+  app.evaluate('state.currentView = "groupCreate"; state.groupDraft = { ...createGroupDraft(), name: "코딩 동아리", description: "함께 코딩해요" };');
+  app.submit("group");
+  await app.flush();
+  assert.deepEqual(app.calls.find(({ key }) => key === "POST /api/teams").body, { name: "코딩 동아리", description: "함께 코딩해요", color: "violet" });
+  assert.equal(app.evaluate("state.currentView"), "groupDetail");
+  assert.match(app.root.innerHTML, /PLN-76MVMK5Q/u);
+});
+
+test("서버 연동 모드: 초대 코드 참여는 링크에서도 코드를 꺼내고, 이미 참여한 그룹이면 안내 문구를 보인다", async () => {
+  const app = await createLoggedInApp({
+    "POST /api/teams/join": (body) => (body.code === "PLN-DUP00000"
+      ? { status: 409, body: { code: "ALREADY_TEAM_MEMBER", message: "dup" } }
+      : { status: 201, body: team }),
+    "GET /api/teams": () => ({ body: [team] }),
+    "GET /api/teams/2/members": () => ({ body: members }),
+  });
+  app.evaluate('state.currentView = "groupJoin"; state.groupDraft = { ...createGroupDraft(), code: "PLN-DUP00000" };');
+  app.submit("group");
+  await app.flush();
+  assert.match(app.root.innerHTML, /이미 참여한 그룹이에요/u);
+  assert.equal(app.evaluate("state.currentView"), "groupJoin");
+  app.evaluate('state.groupDraft.code = "https://planit.example/join?invite=PLN-76MVMK5Q";');
+  app.submit("group");
+  await app.flush();
+  assert.deepEqual(app.calls.filter(({ key }) => key === "POST /api/teams/join").map(({ body }) => body.code), ["PLN-DUP00000", "PLN-76MVMK5Q"]);
+  assert.equal(app.evaluate("state.currentView"), "groupDetail");
+});
+
+test("서버 연동 모드: 없는 코드와 너무 많은 시도는 각각 다른 안내를 입력창 아래에 보인다", async () => {
+  const codes = ["TEAM_CODE_NOT_FOUND", "TOO_MANY_JOIN_ATTEMPTS"];
+  const app = await createLoggedInApp({ "POST /api/teams/join": () => ({ status: 404, body: { code: codes.shift(), message: "x" } }) });
+  app.evaluate('state.currentView = "groupJoin"; state.groupDraft = { ...createGroupDraft(), code: "PLN-WRONG" };');
+  app.submit("group");
+  await app.flush();
+  assert.match(app.root.innerHTML, /초대 코드를 찾을 수 없어요/u);
+  app.submit("group");
+  await app.flush();
+  assert.match(app.root.innerHTML, /너무 많이 틀렸어요/u);
+});
+
+test("서버 연동 모드: 그룹에서 나가면 내 사용자 id로 DELETE를 보내고 목록으로 돌아간다", async () => {
+  let teams = [team];
+  const app = await createLoggedInApp({
+    "GET /api/teams": () => ({ body: teams }),
+    "GET /api/teams/2/members": () => ({ body: members }),
+    "DELETE /api/teams/2/members/2": () => { teams = []; return { status: 204 }; },
+  });
+  app.click("open-group", { groupId: "2" });
+  app.click("leave-group");
+  app.click("confirm-leave-group");
+  await app.flush();
+  assert.equal(app.calls.some(({ key }) => key === "DELETE /api/teams/2/members/2"), true);
+  assert.equal(app.evaluate("state.currentView"), "groups");
+  assert.match(app.root.innerHTML, /프로젝트팀 그룹에서 나왔어요/u);
 });
