@@ -953,37 +953,6 @@ svg {
   gap: 12px;
 }
 
-.color-field {
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.color-field legend {
-  margin-bottom: 9px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.color-field > div {
-  display: flex;
-  gap: 13px;
-}
-
-.color-choice {
-  width: 30px;
-  height: 30px;
-  border: 3px solid transparent;
-  border-radius: 50%;
-  background-clip: padding-box;
-}
-
-.color-choice.is-selected {
-  border-color: var(--white);
-  box-shadow: 0 0 0 2px currentColor;
-}
-
 .segment-control {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2656,6 +2625,12 @@ svg {
   background: var(--white);
 }
 
+.timetable-screen {
+  --timetable-lavender: #eee9fc;
+  --timetable-today-lavender: #c4b1ff;
+  --timetable-today-purple: #7054d9;
+}
+
 .timetable-header {
   display: flex;
   min-width: 0;
@@ -2689,7 +2664,7 @@ svg {
   padding-inline: 13px;
   border-radius: 999px;
   color: var(--primary-dark);
-  background: var(--primary-soft);
+  background: var(--timetable-lavender);
   font-size: 14px;
 }
 
@@ -2734,9 +2709,10 @@ svg {
   line-height: 1;
 }
 
-.timetable-weekday[aria-pressed="true"] {
-  color: var(--on-primary);
-  background: var(--primary);
+.timetable-weekday[aria-pressed="true"]:not([aria-current="date"]),
+.after-school-days button[aria-pressed="true"]:not([aria-current="date"]) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .timetable-time,
@@ -2766,7 +2742,7 @@ svg {
 .timetable-cell {
   border-radius: 12px;
   color: var(--text);
-  background: var(--course-color, var(--primary-soft));
+  background: var(--timetable-lavender);
 }
 
 .timetable-cell strong {
@@ -2793,7 +2769,6 @@ svg {
 
 .timetable-cell.is-empty {
   color: var(--muted);
-  background: var(--surface);
 }
 
 .timetable-cell.is-empty svg {
@@ -2801,8 +2776,16 @@ svg {
   height: 16px;
 }
 
-.timetable-cell.is-active-day:not(.is-empty) {
-  background: color-mix(in srgb, var(--course-color, var(--primary-soft)), var(--primary) 29%);
+.timetable-weekday[aria-current="date"],
+.after-school-days button[aria-current="date"] {
+  color: var(--on-primary);
+  background: var(--timetable-today-purple);
+}
+
+.timetable-cell.is-today,
+.after-school-card.is-today {
+  color: var(--text);
+  background: var(--timetable-today-lavender);
 }
 
 .timetable-lunch {
@@ -2812,7 +2795,7 @@ svg {
   place-items: center;
   border-radius: 8px;
   color: var(--muted);
-  background: var(--surface-strong);
+  background: #f4f2f8;
   font-size: 11px;
 }
 
@@ -5142,18 +5125,6 @@ textarea {
   line-height: 1.45;
 }
 
-.color-violet { --course-color: #eee9fc; }
-.color-blue { --course-color: #e8efff; }
-.color-green { --course-color: #e5f7ee; }
-.color-orange { --course-color: #fff0e5; }
-.color-pink { --course-color: #fdeaf3; }
-.color-yellow { --course-color: #fff6d8; }
-
-.color-choice,
-.after-school-card {
-  background: var(--course-color, var(--primary-soft));
-}
-
 .after-school-panel {
   display: grid;
   gap: 12px;
@@ -5188,13 +5159,7 @@ textarea {
   min-height: 40px;
   border-radius: 10px;
   color: var(--muted);
-  background: var(--surface);
   font-size: 14px;
-}
-
-.after-school-days button[aria-pressed="true"] {
-  color: var(--on-primary);
-  background: var(--primary);
 }
 
 .after-school-list {
@@ -5211,6 +5176,7 @@ textarea {
   padding: 8px 12px;
   border-radius: 12px;
   color: var(--text);
+  background: var(--timetable-lavender);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -5228,6 +5194,10 @@ textarea {
 
 .after-school-empty {
   margin: 4px 0;
+}
+
+.after-school-card small {
+  color: var(--primary-dark);
 }
 
 .fixed-time-badge {

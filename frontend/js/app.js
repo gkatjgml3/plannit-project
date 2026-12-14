@@ -4,7 +4,6 @@ const deviceToday = new Date();
 const deviceTodayKey = toDateKey(deviceToday.getFullYear(), deviceToday.getMonth() + 1, deviceToday.getDate());
 const defaultAfterSchoolPeriod = Object.freeze({ period: 8, label: "방과후", start: "16:10", end: "17:00", isAfterSchool: true });
 const timetableWeekdays = ["월", "화", "수", "목", "금"];
-const timetableColors = ["violet", "blue", "green", "orange", "pink", "yellow"];
 
 const state = {
   currentView: "login",
@@ -54,7 +53,6 @@ const state = {
   timetableSettingsTab: "subjects",
   classEditorOpen: false,
   editingClassId: null,
-  classColorChanged: false,
   classFormError: "",
   classDraft: {
     day: "월",
@@ -62,42 +60,41 @@ const state = {
     title: "",
     teacher: "",
     room: "",
-    color: "violet",
   },
   timetable: [
-    { id: 1, day: "월", period: 1, title: "학급자치", teacher: "", room: "", color: "violet" },
-    { id: 2, day: "화", period: 1, title: "일본어", teacher: "", room: "", color: "blue" },
-    { id: 3, day: "수", period: 1, title: "JAVA", teacher: "", room: "", color: "green" },
-    { id: 4, day: "목", period: 1, title: "공통영어", teacher: "", room: "", color: "orange" },
-    { id: 5, day: "금", period: 1, title: "공통국어(이)", teacher: "", room: "", color: "pink" },
-    { id: 6, day: "월", period: 2, title: "한국사", teacher: "", room: "", color: "yellow" },
-    { id: 7, day: "화", period: 2, title: "공통영어", teacher: "", room: "", color: "orange" },
-    { id: 8, day: "수", period: 2, title: "JAVA", teacher: "", room: "", color: "green" },
-    { id: 9, day: "목", period: 2, title: "JAVA", teacher: "", room: "", color: "green" },
-    { id: 10, day: "금", period: 2, title: "공통영어", teacher: "", room: "", color: "orange" },
-    { id: 11, day: "월", period: 3, title: "일본어", teacher: "", room: "", color: "blue" },
-    { id: 12, day: "화", period: 3, title: "한국사", teacher: "", room: "", color: "yellow" },
-    { id: 13, day: "수", period: 3, title: "일본어", teacher: "", room: "", color: "blue" },
-    { id: 14, day: "목", period: 3, title: "MC", teacher: "", room: "", color: "violet" },
-    { id: 15, day: "금", period: 3, title: "기술가정", teacher: "", room: "", color: "pink" },
-    { id: 16, day: "월", period: 4, title: "MC", teacher: "", room: "", color: "violet" },
-    { id: 17, day: "화", period: 4, title: "공통국어(손)", teacher: "", room: "", color: "pink" },
-    { id: 18, day: "수", period: 4, title: "공통수학", teacher: "", room: "", color: "blue" },
-    { id: 19, day: "목", period: 4, title: "MC", teacher: "", room: "", color: "violet" },
-    { id: 20, day: "금", period: 4, title: "공통수학", teacher: "", room: "", color: "blue" },
-    { id: 21, day: "월", period: 5, title: "JAVA", teacher: "", room: "", color: "green" },
-    { id: 22, day: "화", period: 5, title: "공통국어(이)", teacher: "", room: "", color: "pink" },
-    { id: 23, day: "수", period: 5, title: "성공적인 직업생활", teacher: "", room: "", color: "yellow" },
-    { id: 24, day: "목", period: 5, title: "공통수학", teacher: "", room: "", color: "blue" },
-    { id: 25, day: "금", period: 5, title: "성공적인 직업생활", teacher: "", room: "", color: "yellow" },
-    { id: 26, day: "월", period: 6, title: "JAVA", teacher: "", room: "", color: "green" },
-    { id: 27, day: "화", period: 6, title: "체육", teacher: "", room: "", color: "orange" },
-    { id: 28, day: "수", period: 6, title: "동아리 멘토링", teacher: "", room: "", color: "violet" },
-    { id: 29, day: "목", period: 6, title: "체육", teacher: "", room: "", color: "orange" },
-    { id: 30, day: "금", period: 6, title: "한국사", teacher: "", room: "", color: "yellow" },
-    { id: 31, day: "화", period: 7, title: "기술가정", teacher: "", room: "", color: "pink" },
-    { id: 32, day: "수", period: 7, title: "동아리 멘토링", teacher: "", room: "", color: "violet" },
-    { id: 33, day: "목", period: 7, title: "기술가정", teacher: "", room: "", color: "pink" },
+    { id: 1, day: "월", period: 1, title: "학급자치", teacher: "", room: "" },
+    { id: 2, day: "화", period: 1, title: "일본어", teacher: "", room: "" },
+    { id: 3, day: "수", period: 1, title: "JAVA", teacher: "", room: "" },
+    { id: 4, day: "목", period: 1, title: "공통영어", teacher: "", room: "" },
+    { id: 5, day: "금", period: 1, title: "공통국어(이)", teacher: "", room: "" },
+    { id: 6, day: "월", period: 2, title: "한국사", teacher: "", room: "" },
+    { id: 7, day: "화", period: 2, title: "공통영어", teacher: "", room: "" },
+    { id: 8, day: "수", period: 2, title: "JAVA", teacher: "", room: "" },
+    { id: 9, day: "목", period: 2, title: "JAVA", teacher: "", room: "" },
+    { id: 10, day: "금", period: 2, title: "공통영어", teacher: "", room: "" },
+    { id: 11, day: "월", period: 3, title: "일본어", teacher: "", room: "" },
+    { id: 12, day: "화", period: 3, title: "한국사", teacher: "", room: "" },
+    { id: 13, day: "수", period: 3, title: "일본어", teacher: "", room: "" },
+    { id: 14, day: "목", period: 3, title: "MC", teacher: "", room: "" },
+    { id: 15, day: "금", period: 3, title: "기술가정", teacher: "", room: "" },
+    { id: 16, day: "월", period: 4, title: "MC", teacher: "", room: "" },
+    { id: 17, day: "화", period: 4, title: "공통국어(손)", teacher: "", room: "" },
+    { id: 18, day: "수", period: 4, title: "공통수학", teacher: "", room: "" },
+    { id: 19, day: "목", period: 4, title: "MC", teacher: "", room: "" },
+    { id: 20, day: "금", period: 4, title: "공통수학", teacher: "", room: "" },
+    { id: 21, day: "월", period: 5, title: "JAVA", teacher: "", room: "" },
+    { id: 22, day: "화", period: 5, title: "공통국어(이)", teacher: "", room: "" },
+    { id: 23, day: "수", period: 5, title: "성공적인 직업생활", teacher: "", room: "" },
+    { id: 24, day: "목", period: 5, title: "공통수학", teacher: "", room: "" },
+    { id: 25, day: "금", period: 5, title: "성공적인 직업생활", teacher: "", room: "" },
+    { id: 26, day: "월", period: 6, title: "JAVA", teacher: "", room: "" },
+    { id: 27, day: "화", period: 6, title: "체육", teacher: "", room: "" },
+    { id: 28, day: "수", period: 6, title: "동아리 멘토링", teacher: "", room: "" },
+    { id: 29, day: "목", period: 6, title: "체육", teacher: "", room: "" },
+    { id: 30, day: "금", period: 6, title: "한국사", teacher: "", room: "" },
+    { id: 31, day: "화", period: 7, title: "기술가정", teacher: "", room: "" },
+    { id: 32, day: "수", period: 7, title: "동아리 멘토링", teacher: "", room: "" },
+    { id: 33, day: "목", period: 7, title: "기술가정", teacher: "", room: "" },
   ],
   periodTimes: [
     { period: 1, start: "08:20", end: "09:10" },
@@ -636,7 +633,6 @@ function openClassEditor(classItem = null, defaultPeriod = 1) {
   const afterSchool = state.periodTimes.find((item) => item.isAfterSchool) ?? defaultAfterSchoolPeriod;
   const fixedTime = classItem?.fixedTime;
   state.editingClassId = classItem?.id ?? null;
-  state.classColorChanged = false;
   state.classFormError = "";
   state.classDraft = {
     day: classItem?.day ?? state.selectedWeekday,
@@ -644,7 +640,6 @@ function openClassEditor(classItem = null, defaultPeriod = 1) {
     title: classItem?.title ?? "",
     teacher: classItem?.teacher ?? "",
     room: classItem?.room ?? "",
-    color: classItem?.color ?? "violet",
     fixedTimeEnabled: Boolean(fixedTime),
     fixedStart: fixedTime?.start ?? afterSchool.start,
     fixedEnd: fixedTime?.end ?? afterSchool.end,
@@ -659,19 +654,9 @@ function normalizeSubjectTitle(title) {
   return title.trim().replace(/\s+/g, " ").toLocaleLowerCase("ko-KR");
 }
 
-// 입력값: 과목명과 적용할 색상 이름
-// 출력값: 없음
-// 기능: 요일과 교시가 달라도 이름이 같은 모든 과목의 색상을 한 번에 맞춘다.
-function applySubjectColor(subjectTitle, color) {
-  const normalizedTitle = normalizeSubjectTitle(subjectTitle);
-  state.timetable.forEach((classItem) => {
-    if (normalizeSubjectTitle(classItem.title) === normalizedTitle) classItem.color = color;
-  });
-}
-
 // 입력값: 없음
 // 출력값: 수업 편집 바텀시트 HTML 문자열
-// 기능: 과목명, 교시, 교사, 교실과 색상을 입력해 수업을 추가하거나 수정한다.
+// 기능: 과목명, 교시, 교사와 교실을 입력해 수업을 추가하거나 수정한다.
 function renderClassEditor() {
   if (!state.classEditorOpen) return "";
   const afterSchool = Number(state.classDraft.period) === defaultAfterSchoolPeriod.period;
@@ -702,7 +687,6 @@ function renderClassEditor() {
           <label class="compact-field"><span>선생님</span><input name="teacher" value="${escapeAttribute(state.classDraft.teacher)}" placeholder="선생님" /></label>
           <label class="compact-field"><span>교실</span><input name="room" value="${escapeAttribute(state.classDraft.room)}" placeholder="교실" /></label>
         </div>
-        <fieldset class="color-field"><legend>색상</legend><div>${timetableColors.map((color) => `<button class="color-choice color-${color} ${color === state.classDraft.color ? "is-selected" : ""}" type="button" data-action="choose-class-color" data-color="${color}" aria-label="${color} 색상"></button>`).join("")}</div></fieldset>
         <div class="class-form-actions">
           ${state.editingClassId ? `<button class="secondary-button delete-class-button" type="button" data-action="delete-class" data-class-id="${state.editingClassId}">삭제</button>` : ""}
           <button class="primary-button" type="submit">저장</button>
@@ -727,29 +711,29 @@ function getTimetablePeriodLabel(period) {
   return periodItem?.label || `${period}교시`;
 }
 
-// 입력값: 교시 정보와 평일 목록
+// 입력값: 교시 정보와 기기 기준 오늘의 평일 요일
 // 출력값: 한 교시의 시간 및 월~금 수업 셀 HTML 문자열
 // 기능: 정규 교시의 요일별 과목과 빈 칸을 표시한다.
-function renderTimetablePeriodRow(periodItem, weekdays) {
+function renderTimetablePeriodRow(periodItem, todayWeekday) {
   const { period, start, label } = periodItem;
   const periodLabel = label || `${period}교시`;
   const compactLabel = label || String(period);
-  const cells = weekdays.map((day) => {
+  const cells = timetableWeekdays.map((day) => {
     const classItem = state.timetable.find((item) => item.day === day && item.period === period);
-    const activeDayClass = day === state.selectedWeekday ? " is-active-day" : "";
+    const todayClass = day === todayWeekday ? " is-today" : "";
     if (!classItem) {
-      return `<button class="timetable-cell is-empty${activeDayClass}" type="button" data-action="add-class-for-slot" data-day="${day}" data-period="${period}" aria-label="${day}요일 ${periodLabel} 수업 추가">${icon("plus")}</button>`;
+      return `<button class="timetable-cell is-empty${todayClass}" type="button" data-action="add-class-for-slot" data-day="${day}" data-period="${period}" aria-label="${day}요일 ${periodLabel} 수업 추가">${icon("plus")}</button>`;
     }
-    return `<button class="timetable-cell color-${classItem.color}${activeDayClass}" type="button" data-action="edit-class" data-class-id="${classItem.id}" data-day="${day}"><strong>${escapeAttribute(classItem.title)}</strong>${classItem.room ? `<small>${escapeAttribute(classItem.room)}</small>` : ""}</button>`;
+    return `<button class="timetable-cell${todayClass}" type="button" data-action="edit-class" data-class-id="${classItem.id}" data-day="${day}"><strong>${escapeAttribute(classItem.title)}</strong>${classItem.room ? `<small>${escapeAttribute(classItem.room)}</small>` : ""}</button>`;
   }).join("");
   const lunch = period === 4 ? `<div class="timetable-lunch">점심시간 ${state.lunchTime.start} – ${state.lunchTime.end}</div>` : "";
   return `<div class="timetable-time" aria-label="${periodLabel}"><strong>${compactLabel}</strong><small>${start}</small></div>${cells}${lunch}`;
 }
 
-// 입력값: 없음
+// 입력값: 기기 기준 오늘의 평일 요일
 // 출력값: 선택한 요일의 방과후 수업 목록
 // 기능: 같은 요일의 여러 방과후 수업을 시간순으로 표시하고 각각 편집할 수 있게 한다.
-function renderAfterSchool() {
+function renderAfterSchool(todayWeekday) {
   const day = state.selectedWeekday;
   const period = defaultAfterSchoolPeriod.period;
   const classes = state.timetable.filter((item) => item.day === day && item.period === period)
@@ -758,30 +742,30 @@ function renderAfterSchool() {
     <section class="after-school-panel" aria-label="방과후 수업">
       <h2>방과후</h2>
       <div class="after-school-days" role="group" aria-label="방과후 수업 요일">
-        ${renderWeekdayButtons()}
+        ${renderWeekdayButtons({ todayWeekday })}
       </div>
       ${classes.length ? `<div class="after-school-list">${classes.map((item) => {
         const { start, end } = getClassTime(item) ?? defaultAfterSchoolPeriod;
-        return `<button class="after-school-card color-${item.color}" type="button" data-action="edit-class" data-class-id="${item.id}"><span><strong>${escapeAttribute(item.title)}</strong><small>${escapeAttribute(start)}–${escapeAttribute(end)}${item.room ? ` · ${escapeAttribute(item.room)}` : ""}</small></span>${item.fixedTime ? '<span class="fixed-time-badge">고정</span>' : ""}</button>`;
+        return `<button class="after-school-card${day === todayWeekday ? " is-today" : ""}" type="button" data-action="edit-class" data-class-id="${item.id}"><span><strong>${escapeAttribute(item.title)}</strong><small>${escapeAttribute(start)}–${escapeAttribute(end)}${item.room ? ` · ${escapeAttribute(item.room)}` : ""}</small></span>${item.fixedTime ? '<span class="fixed-time-badge">고정</span>' : ""}</button>`;
       }).join("")}</div>` : `<p class="after-school-empty">${day}요일 방과후 수업이 없어요.</p>`}
       <button class="secondary-button after-school-add" type="button" data-action="add-class-for-slot" data-day="${day}" data-period="${period}">${icon("plus")} 방과후 수업 추가</button>
     </section>`;
 }
 
-// 입력값: 평일 버튼에 추가할 클래스 이름
+// 입력값: 버튼 클래스와 오늘 표시를 붙일 요일
 // 출력값: 월~금 선택 버튼 HTML 문자열
-// 기능: 시간표와 수업 설정에서 같은 요일을 선택하고 현재 선택을 표시한다.
-function renderWeekdayButtons(className = "") {
-  return timetableWeekdays.map((day) => `<button class="${className}" type="button" data-action="select-weekday" data-day="${day}" aria-pressed="${day === state.selectedWeekday}" aria-label="${day}요일">${day}</button>`).join("");
+// 기능: 선택한 요일과 오늘의 요일을 구분해 표시한다.
+function renderWeekdayButtons({ className = "", todayWeekday } = {}) {
+  return timetableWeekdays.map((day) => `<button class="${className}" type="button" data-action="select-weekday" data-day="${day}" aria-pressed="${day === state.selectedWeekday}" aria-label="${day}요일"${day === todayWeekday ? ' aria-current="date"' : ""}>${day}</button>`).join("");
 }
 
-// 입력값: 시간표를 처음 만드는 상태인지 여부
+// 입력값: 시간표를 처음 만드는 상태인지 여부와 오늘의 평일 요일
 // 출력값: 월요일부터 금요일까지의 전체 시간표 격자 HTML 문자열
 // 기능: 요일과 수업을 같은 열에 놓고 빈 시간표에서는 요일만 표시한다.
-function renderTimetableClasses(isEmpty) {
+function renderTimetableClasses(isEmpty, todayWeekday) {
   const periods = state.periodTimes.filter(({ isAfterSchool }) => !isAfterSchool);
-  const regularRows = isEmpty ? "" : periods.map((period) => renderTimetablePeriodRow(period, timetableWeekdays)).join("");
-  return `<div class="timetable-grid ${periods.length > 6 ? "has-extra-periods" : ""}"><span class="timetable-corner" aria-hidden="true"></span>${renderWeekdayButtons("timetable-weekday")}${regularRows}</div>`;
+  const regularRows = isEmpty ? "" : periods.map((period) => renderTimetablePeriodRow(period, todayWeekday)).join("");
+  return `<div class="timetable-grid ${periods.length > 6 ? "has-extra-periods" : ""}"><span class="timetable-corner" aria-hidden="true"></span>${renderWeekdayButtons({ className: "timetable-weekday", todayWeekday })}${regularRows}</div>`;
 }
 
 // 입력값: 없음
@@ -789,6 +773,7 @@ function renderTimetableClasses(isEmpty) {
 // 기능: 학급의 월~금 전체 시간표와 시간표 편집 진입 기능을 표시한다.
 function renderTimetable() {
   const isEmpty = !state.timetable.length;
+  const todayWeekday = timetableWeekdays[new Date().getDay() - 1];
   const school = [state.profile.school, state.profile.grade].filter(Boolean).join(" · ");
   return `
     <section class="screen timetable-screen">
@@ -798,14 +783,14 @@ function renderTimetable() {
       </header>
       <div class="timetable-grid-wrap">
         ${state.timetableImportNotice ? `<p class="timetable-import-notice" role="status">${escapeAttribute(state.timetableImportNotice)}</p>` : ""}
-        ${renderTimetableClasses(isEmpty)}
+        ${renderTimetableClasses(isEmpty, todayWeekday)}
         ${isEmpty ? `<section class="timetable-empty">
           ${icon("timetable")}
           <strong>등록된 수업이 없어요</strong>
           <p>교시 시간을 정하고 과목을 넣어 주세요</p>
           <button class="primary-button" type="button" data-action="open-timetable-settings">시간표 만들기</button>
           <button class="timetable-photo-button" type="button" data-action="open-timetable-import">${icon("image")}사진으로 시간표 가져오기</button>
-        </section>` : renderAfterSchool()}
+        </section>` : renderAfterSchool(todayWeekday)}
       </div>
       ${renderBottomNav("timetable")}
       ${renderClassEditor()}
@@ -1017,7 +1002,6 @@ function saveTimetableImport() {
     return false;
   }
 
-  const colors = new Map(state.timetable.map(({ title, color }) => [normalizeSubjectTitle(title), color]));
   const occupied = new Map();
   for (const item of state.timetable) {
     const key = getTimetableSlotKey(item);
@@ -1036,8 +1020,7 @@ function saveTimetableImport() {
       overlaps += 1;
       continue;
     }
-    if (!colors.has(subject)) colors.set(subject, timetableColors[colors.size % timetableColors.length]);
-    const classItem = { id: existing?.id ?? nextId++, day: candidate.day, period: candidate.period, title, teacher: "", room: "", color: colors.get(subject) };
+    const classItem = { id: existing?.id ?? nextId++, day: candidate.day, period: candidate.period, title, teacher: "", room: "" };
     if (existing) replacements.set(existing.id, classItem);
     else additions.push(classItem);
   }
@@ -1852,7 +1835,7 @@ function renderSettings() {
   const { name, username, email, school, grade } = state.profile;
   const userName = name.trim() || username || "김플래닛";
   const schoolInfo = [school, grade].filter(Boolean).join(" · ");
-  return `<section class="screen settings-main-screen"><div class="settings-main-scroll"><h1>설정</h1><section class="settings-profile-card"><span>${escapeAttribute(userName.slice(0, 1))}</span><div><strong>${escapeAttribute(userName)}</strong>${schoolInfo ? `<small>${escapeAttribute(schoolInfo)}</small>` : ""}${email ? `<small>${escapeAttribute(email)}</small>` : ""}</div><button type="button" data-action="navigate" data-view="profileEdit">${icon("chevron")}</button><button class="profile-edit-link" type="button" data-action="navigate" data-view="profileEdit">프로필 편집</button></section><h2>일정 및 캘린더</h2><section class="settings-card">${renderSettingsRow("기본 캘린더", "개인", "noop")}${renderSettingsRow("기본 알림", "10분 전", "noop")}${renderSettingsRow("시간대", "Asia/Seoul", "noop")}${renderSettingsRow("주 시작 요일", "일요일", "noop")}</section><h2>시간표</h2><section class="settings-card">${renderSettingsRow("교시 시간 설정", "", "open-timetable-settings", "periods")}${renderSettingsRow("과목 및 색상 관리", "", "open-timetable-settings", "subjects")}</section><h2>알림</h2><section class="settings-card toggle-settings-card"><label><span>일정 알림</span><input type="checkbox" data-action="toggle-notification" ${state.notificationEnabled ? "checked" : ""} /></label><label><span>그룹 일정 변경 알림</span><input type="checkbox" data-action="toggle-group-notification" ${state.groupNotificationEnabled ? "checked" : ""} /></label><label><span>마감 알림</span><input type="checkbox" data-action="toggle-deadline-notification" ${state.deadlineNotificationEnabled ? "checked" : ""} /></label></section><h2>계정 및 보안</h2><section class="settings-card">${renderSettingsRow("비밀번호 변경", "", "noop")}${renderSettingsRow("로그인 기기 관리", "", "noop")}${renderSettingsRow("개인정보 처리방침", "", "open-terms-info")}${renderSettingsRow("이용약관", "", "open-terms-info")}</section><h2>앱 정보</h2><section class="settings-card">${renderSettingsRow("버전", "1.0.0", "noop")}${renderSettingsRow("문의하기", "", "noop")}${renderSettingsRow("오픈소스 라이선스", "", "noop")}</section><button class="logout-button" type="button" data-action="logout">로그아웃</button><p class="app-version">© 2026 PLANIT</p></div>${renderBottomNav("settings")}</section>`;
+  return `<section class="screen settings-main-screen"><div class="settings-main-scroll"><h1>설정</h1><section class="settings-profile-card"><span>${escapeAttribute(userName.slice(0, 1))}</span><div><strong>${escapeAttribute(userName)}</strong>${schoolInfo ? `<small>${escapeAttribute(schoolInfo)}</small>` : ""}${email ? `<small>${escapeAttribute(email)}</small>` : ""}</div><button type="button" data-action="navigate" data-view="profileEdit">${icon("chevron")}</button><button class="profile-edit-link" type="button" data-action="navigate" data-view="profileEdit">프로필 편집</button></section><h2>일정 및 캘린더</h2><section class="settings-card">${renderSettingsRow("기본 캘린더", "개인", "noop")}${renderSettingsRow("기본 알림", "10분 전", "noop")}${renderSettingsRow("시간대", "Asia/Seoul", "noop")}${renderSettingsRow("주 시작 요일", "일요일", "noop")}</section><h2>시간표</h2><section class="settings-card">${renderSettingsRow("교시 시간 설정", "", "open-timetable-settings", "periods")}${renderSettingsRow("요일별 과목 설정", "", "open-timetable-settings", "subjects")}</section><h2>알림</h2><section class="settings-card toggle-settings-card"><label><span>일정 알림</span><input type="checkbox" data-action="toggle-notification" ${state.notificationEnabled ? "checked" : ""} /></label><label><span>그룹 일정 변경 알림</span><input type="checkbox" data-action="toggle-group-notification" ${state.groupNotificationEnabled ? "checked" : ""} /></label><label><span>마감 알림</span><input type="checkbox" data-action="toggle-deadline-notification" ${state.deadlineNotificationEnabled ? "checked" : ""} /></label></section><h2>계정 및 보안</h2><section class="settings-card">${renderSettingsRow("비밀번호 변경", "", "noop")}${renderSettingsRow("로그인 기기 관리", "", "noop")}${renderSettingsRow("개인정보 처리방침", "", "open-terms-info")}${renderSettingsRow("이용약관", "", "open-terms-info")}</section><h2>앱 정보</h2><section class="settings-card">${renderSettingsRow("버전", "1.0.0", "noop")}${renderSettingsRow("문의하기", "", "noop")}${renderSettingsRow("오픈소스 라이선스", "", "noop")}</section><button class="logout-button" type="button" data-action="logout">로그아웃</button><p class="app-version">© 2026 PLANIT</p></div>${renderBottomNav("settings")}</section>`;
 }
 
 // 입력값: 없음
@@ -2477,7 +2460,7 @@ function handleSubmit(event) {
 
 
   if (form.dataset.form === "class") {
-    const { day, period: periodValue, title, teacher, room, color, fixedTimeEnabled, fixedStart, fixedEnd } = state.classDraft;
+    const { day, period: periodValue, title, teacher, room, fixedTimeEnabled, fixedStart, fixedEnd } = state.classDraft;
     const subjectTitle = title.trim();
     const period = Number(periodValue);
     const afterSchool = period === defaultAfterSchoolPeriod.period;
@@ -2497,18 +2480,14 @@ function handleSubmit(event) {
       renderApp();
       return;
     }
-    const normalizedTitle = normalizeSubjectTitle(subjectTitle);
-    const matchingSubject = state.timetable.find((item) => item.id !== state.editingClassId && normalizeSubjectTitle(item.title) === normalizedTitle);
-    const subjectColor = !state.classColorChanged && matchingSubject ? matchingSubject.color : color;
     const fixedTime = afterSchool && fixedTimeEnabled ? { start: fixedStart, end: fixedEnd } : null;
-    const classData = { day, period, title: subjectTitle, teacher, room, color: subjectColor, fixedTime };
+    const classData = { day, period, title: subjectTitle, teacher, room, fixedTime };
     if (editing) {
       Object.assign(editing, classData);
     } else {
       const id = Math.max(Date.now(), ...state.timetable.map((item) => item.id + 1));
       state.timetable.push({ id, ...classData });
     }
-    if (state.classColorChanged) applySubjectColor(subjectTitle, subjectColor);
     state.selectedWeekday = day;
     state.classEditorOpen = false;
     renderApp();
@@ -2751,10 +2730,6 @@ function handleClick(event) {
     state.classEditorOpen = false;
   }
   if (action === "close-class-editor") state.classEditorOpen = false;
-  if (action === "choose-class-color") {
-    state.classDraft.color = target.dataset.color;
-    state.classColorChanged = true;
-  }
 
   if (action === "change-month") {
     const nextDate = new Date(state.calendarYear, state.calendarMonth - 1 + Number(target.dataset.offset), 1);
