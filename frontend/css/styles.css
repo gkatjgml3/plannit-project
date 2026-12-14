@@ -6404,3 +6404,8 @@ textarea {
   text-align: center;
   word-break: keep-all;
 }
+
+/* 분석 실패·빈 결과 화면의 두 버튼이 고정 폭(250px) 때문에 화면 밖으로 나가지 않게 칸 너비에 맞춘다. */
+.analysis-message .analysis-message-actions > button {
+  width: 100%;
+}
