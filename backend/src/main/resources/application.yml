@@ -44,8 +44,8 @@ planit:
       # 키는 여기에 쓰지 않는다. api-key는 키 파일(~/.planit/gemini.local.properties)의 planit.ai.gemini.api-key가 채우고,
       # 파일에 없거나 비어 있으면 환경변수 GEMINI_API_KEY(env-api-key)를 쓴다.
       env-api-key: ${GEMINI_API_KEY:}
-      model: ${GEMINI_MODEL:gemini-3.8-flash}
-      timeout: ${GEMINI_TIMEOUT:30s}
+      model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+      timeout: ${GEMINI_TIMEOUT:60s}
     fake:
       # 가짜 분석기 확인용: 분석마다 기다릴 시간, 처음 N번 실패시키기
       delay: ${AI_FAKE_DELAY:0s}

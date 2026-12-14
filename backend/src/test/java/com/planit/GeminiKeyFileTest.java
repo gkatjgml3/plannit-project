@@ -150,4 +150,20 @@ class GeminiKeyFileTest {
 		}
 	}
 
+
+	/**
+	 * 입력값: 없음(application.yml을 읽는다).
+	 * 출력값: 없음.
+	 * 기능: 기본 모델·제한 시간이 gemini-3.5-flash-lite / 60초로 설정 파일과 코드에 같이 들어 있는지 확인한다.
+	 */
+	@Test
+	void defaultModelAndTimeoutAreInSyncBetweenYamlAndCode() {
+		org.springframework.beans.factory.config.YamlPropertiesFactoryBean yaml = new org.springframework.beans.factory.config.YamlPropertiesFactoryBean();
+		yaml.setResources(new org.springframework.core.io.ClassPathResource("application.yml"));
+		java.util.Properties props = yaml.getObject();
+		assertThat(props.getProperty("planit.ai.gemini.model")).isEqualTo("${GEMINI_MODEL:gemini-3.5-flash-lite}");
+		assertThat(props.getProperty("planit.ai.gemini.timeout")).isEqualTo("${GEMINI_TIMEOUT:60s}");
+		assertThat(GeminiProperties.DEFAULT_MODEL).isEqualTo("gemini-3.5-flash-lite");
+		assertThat(GeminiProperties.DEFAULT_TIMEOUT).isEqualTo(java.time.Duration.ofSeconds(60));
+	}
 }

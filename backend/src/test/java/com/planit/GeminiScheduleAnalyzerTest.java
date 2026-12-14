@@ -248,8 +248,8 @@ class GeminiScheduleAnalyzerTest {
 	void propertiesNeverPrintTheKey() {
 		GeminiProperties properties = new GeminiProperties(SECRET_KEY, null, null, null, null);
 		assertThat(properties.toString()).doesNotContain(SECRET_KEY);
-		assertThat(properties.model()).isEqualTo("gemini-3.8-flash");
-		assertThat(properties.timeout()).isEqualTo(Duration.ofSeconds(30));
+		assertThat(properties.model()).isEqualTo("gemini-3.5-flash-lite");
+		assertThat(properties.timeout()).isEqualTo(Duration.ofSeconds(60));
 	}
 
 	private void assertCode(String code) {

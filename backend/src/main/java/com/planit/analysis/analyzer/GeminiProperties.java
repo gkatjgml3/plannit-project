@@ -17,11 +17,15 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 public record GeminiProperties(String apiKey, String model, Duration timeout, String baseUrl, String apiRevision,
 		String envApiKey) {
 
+	/** 기본 모델·제한 시간. application.yml의 기본값과 같아야 한다(테스트가 확인). 프론트 대기(최대 90초)보다 짧게 둔다. */
+	public static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
+	public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+
 	@ConstructorBinding
 	public GeminiProperties {
 		apiKey = isBlank(apiKey) ? (isBlank(envApiKey) ? null : envApiKey.trim()) : apiKey.trim();
-		model = model == null || model.isBlank() ? "gemini-3.8-flash" : model.trim();
-		timeout = timeout == null ? Duration.ofSeconds(30) : timeout;
+		model = model == null || model.isBlank() ? DEFAULT_MODEL : model.trim();
+		timeout = timeout == null ? DEFAULT_TIMEOUT : timeout;
 		baseUrl = baseUrl == null || baseUrl.isBlank() ? "https://generativelanguage.googleapis.com" : baseUrl.trim();
 		apiRevision = apiRevision == null || apiRevision.isBlank() ? "2026-05-20" : apiRevision.trim();
 		envApiKey = null;
