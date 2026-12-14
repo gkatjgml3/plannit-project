@@ -225,3 +225,36 @@ test("서버 연동 모드: 제목이 비어 있으면 저장 버튼 위에 이�
   assert.match(app.root.innerHTML, /제목을 입력하면 저장할 수 있어요/u);
   assert.doesNotMatch(app.root.innerHTML, /event-submit-hint" hidden/u);
 });
+
+test("서버 연동 모드: 시간표는 서버에서 불러오고 수업을 추가하면 월~금을 MON~FRI로 바꿔 전체를 저장한다", async () => {
+  let saved = { classes: [{ id: 1, day: "MON", period: 1, title: "학급자치", teacher: "", room: "", color: "violet", fixedTime: null }], periodTimes: [{ period: 1, start: "08:20", end: "09:10", label: "1교시", isAfterSchool: false }], lunchTime: { start: "12:10", end: "13:00" }, routineTimes: { morning: null, cleaning: null, homeroom: null }, updatedAt: null };
+  const app = await createLoggedInApp({
+    "GET /api/timetable": () => ({ body: saved }),
+    "PUT /api/timetable": (body) => {
+      saved = { ...body, classes: body.classes.map((item, index) => ({ ...item, id: index + 1, color: "violet" })) };
+      return { body: saved };
+    },
+  });
+  assert.equal(app.evaluate("state.timetable.length"), 1);
+  assert.equal(app.evaluate("state.timetable[0].day"), "월");
+  app.evaluate('openClassEditor(null, 1); state.classDraft = { day: "화", period: "1", title: "과학", teacher: "", room: "", fixedTimeEnabled: false };');
+  app.submit("class");
+  await app.flush();
+  const put = app.calls.find(({ key }) => key === "PUT /api/timetable").body;
+  assert.deepEqual(put.classes.map(({ day, title }) => `${day}:${title}`), ["MON:학급자치", "TUE:과학"]);
+  assert.equal("color" in put.classes[0], false);
+  assert.equal(put.periodTimes[0].isAfterSchool, false);
+  assert.equal(app.evaluate("state.timetable.length"), 2);
+});
+
+test("서버 연동 모드: 시간표 저장이 실패하면 안내를 보이고 서버의 값으로 되돌린다", async () => {
+  const app = await createLoggedInApp({
+    "GET /api/timetable": () => ({ body: { classes: [], periodTimes: [], lunchTime: null, routineTimes: {} } }),
+    "PUT /api/timetable": () => ({ status: 400, body: { code: "TIMETABLE_DUPLICATE_CLASS", message: "dup" } }),
+  });
+  app.evaluate('openClassEditor(null, 1); state.classDraft = { day: "월", period: "1", title: "수학", teacher: "", room: "", fixedTimeEnabled: false };');
+  app.submit("class");
+  await app.flush();
+  assert.match(app.root.innerHTML, /시간표를 저장하지 못했어요. 같은 요일·교시에 수업이 겹쳐요/u);
+  assert.equal(app.evaluate("state.timetable.length"), 0);
+});

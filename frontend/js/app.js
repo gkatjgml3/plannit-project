@@ -2504,7 +2504,43 @@ async function bootstrapSession() {
 // 출력값: 없음
 // 기능: 로그인 직후 시간표·그룹·일정·알림을 서버에서 한 번에 불러온다.
 async function loadAllData() {
-  await loadEvents(state.selectedDate);
+  await Promise.all([loadTimetable(), loadEvents(state.selectedDate)]);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 서버에 저장된 시간표(수업·교시 시간·점심·조회/청소/종례)를 받아 화면 상태로 바꾼다.
+async function loadTimetable() {
+  Object.assign(state, serverMappers.timetableFromServer(await api.getTimetable(), defaultTimetableSettings));
+}
+
+let timetableSaveQueue = Promise.resolve();
+// 입력값: 없음
+// 출력값: 저장이 끝나면 풀리는 Promise
+// 기능: 화면의 시간표 전체를 서버에 저장한다. 연속 저장은 순서대로 처리하고, 실패하면 서버의 값으로 되돌린다.
+function saveTimetableToServer() {
+  timetableSaveQueue = timetableSaveQueue.then(async () => {
+    let failed = false;
+    await runServerTask(async () => {
+      Object.assign(state, serverMappers.timetableFromServer(await api.saveTimetable(serverMappers.timetableToServer(state)), defaultTimetableSettings));
+      return true;
+    }, {
+      onError: (error) => {
+        failed = true;
+        state.dataStatus.error = `시간표를 저장하지 못했어요. ${planitApi.getErrorMessage(error)}`;
+        return true;
+      },
+    });
+    if (failed) {
+      try {
+        await loadTimetable();
+      } catch {
+        // 되돌리기에 실패해도 위의 저장 실패 안내가 남는다.
+      }
+      renderApp();
+    }
+  });
+  return timetableSaveQueue;
 }
 
 // 입력값: 기준 날짜 YYYY-MM-DD
@@ -2846,8 +2882,10 @@ function handleSubmit(event) {
   event.preventDefault();
 
   if (form.dataset.form === "timetable-import" && state.timetableImport?.stage === "review") {
-    if (saveTimetableImport()) renderApp();
-    else {
+    if (saveTimetableImport()) {
+      if (api) void saveTimetableToServer();
+      renderApp();
+    } else {
       const error = form.querySelector(".timetable-import-error");
       error.textContent = state.timetableImport.error;
       error.hidden = false;
@@ -2924,6 +2962,7 @@ function handleSubmit(event) {
     }
     state.selectedWeekday = day;
     state.classEditorOpen = false;
+    if (api) void saveTimetableToServer();
     renderApp();
   }
 
@@ -3161,6 +3200,7 @@ function handleClick(event) {
       state.routineTimes = Object.fromEntries(Object.entries(state.timetableTimeDraft.routines).map(([key, routine]) => [key, { ...routine }]));
       state.timetableTimeError = "";
       state.currentView = "timetable";
+      if (api) void saveTimetableToServer();
     }
   }
   if (action === "add-class") {
@@ -3183,6 +3223,7 @@ function handleClick(event) {
   if (action === "delete-class") {
     state.timetable = state.timetable.filter((item) => item.id !== Number(target.dataset.classId));
     state.classEditorOpen = false;
+    if (api) void saveTimetableToServer();
   }
   if (action === "close-class-editor") state.classEditorOpen = false;
 
