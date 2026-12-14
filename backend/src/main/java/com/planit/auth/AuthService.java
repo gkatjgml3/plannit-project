@@ -9,6 +9,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
 
+import com.planit.auth.AuthDtos.Agreements;
 import com.planit.auth.AuthDtos.LoginRequest;
 import com.planit.auth.AuthDtos.SignupRequest;
 import com.planit.auth.AuthDtos.TokenResponse;
@@ -40,6 +41,7 @@ public class AuthService {
 	private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 	public static final String ISSUER = "planit";
 	private static final SecureRandom RANDOM = new SecureRandom();
+	private static final java.util.regex.Pattern USERNAME = java.util.regex.Pattern.compile("[a-z0-9_]{4,20}");
 
 	private final UserRepository users;
 	private final RefreshTokenRepository refreshTokens;
@@ -56,28 +58,67 @@ public class AuthService {
 		this.jwtProperties = jwtProperties;
 	}
 
-	/** 입력값: 이메일·비밀번호·이름 / 출력값: 만든 사용자 / 기능: 비밀번호를 BCrypt 해시로 저장해 가입시킨다. */
+	/**
+	 * 입력값: 이메일·비밀번호·이름, 선택 약관 동의 / 출력값: 만든 사용자
+	 * 기능: 비밀번호를 BCrypt 해시로 저장해 가입시킨다. 약관 동의가 있으면 필수 항목 동의를 확인하고
+	 * 동의 시각과 알림 수신 동의를 저장한다(없으면 기존처럼 동의 정보 없이 가입).
+	 */
 	public UserResponse signup(SignupRequest request) {
+		Agreements agreements = request.agreements();
+		if (agreements != null
+				&& (!Boolean.TRUE.equals(agreements.service()) || !Boolean.TRUE.equals(agreements.privacy()))) {
+			throw ApiException.badRequest("TERMS_NOT_AGREED", "서비스 이용약관과 개인정보 처리방침에 모두 동의해야 가입할 수 있습니다.");
+		}
 		String email = normalizeEmail(request.email());
+		String username = request.username() == null || request.username().isBlank() ? null
+				: request.username().trim().toLowerCase(Locale.ROOT);
+		if (username != null && !USERNAME.matcher(username).matches()) {
+			throw ApiException.badRequest("INVALID_USERNAME", "아이디는 영문 소문자·숫자·밑줄(_) 4~20자여야 합니다.");
+		}
+		String name = request.name() == null || request.name().isBlank() ? username : request.name().trim();
+		if (name == null) {
+			throw ApiException.badRequest("VALIDATION_FAILED", "name: 이름 또는 아이디(username)가 필요합니다");
+		}
 		if (users.existsByEmail(email)) {
 			throw ApiException.conflict("EMAIL_TAKEN", "이미 가입된 이메일입니다.");
 		}
+		if (username != null && users.existsByUsername(username)) {
+			throw ApiException.conflict("USERNAME_TAKEN", "이미 사용 중인 아이디입니다.");
+		}
 		try {
-			User user = users.saveAndFlush(
-					new User(email, passwordEncoder.encode(request.password()), request.name().trim()));
-			return new UserResponse(user.getId(), user.getEmail(), user.getName());
+			User newUser = new User(email, passwordEncoder.encode(request.password()), name);
+			newUser.assignUsername(username);
+			if (agreements != null) {
+				newUser.agreeToTerms(Boolean.TRUE.equals(agreements.notification()));
+			}
+			User user = users.saveAndFlush(newUser);
+			return UserResponse.of(user);
 		}
 		catch (DataIntegrityViolationException e) {
-			// 같은 이메일로 동시에 가입한 경우
+			// 같은 이메일이나 아이디로 동시에 가입한 경우
+			if (username != null && users.existsByUsername(username)) {
+				throw ApiException.conflict("USERNAME_TAKEN", "이미 사용 중인 아이디입니다.");
+			}
 			throw ApiException.conflict("EMAIL_TAKEN", "이미 가입된 이메일입니다.");
 		}
 	}
 
-	/** 입력값: 이메일·비밀번호 / 출력값: 액세스·리프레시 토큰 / 기능: 비밀번호를 확인하고 새 토큰 한 쌍을 발급한다. */
+	/**
+	 * 입력값: 아이디 또는 이메일(login·username·email 중 하나), 비밀번호
+	 * 출력값: 액세스·리프레시 토큰
+	 * 기능: @가 있으면 이메일로, 없으면 아이디(소문자로 바꿔)로 사용자를 찾아 비밀번호를 확인하고 새 토큰 한 쌍을 발급한다.
+	 * 어느 쪽이 틀렸는지 알려 주지 않는다.
+	 */
 	public TokenResponse login(LoginRequest request) {
-		User user = users.findByEmail(normalizeEmail(request.email()))
-				.filter(found -> passwordEncoder.matches(request.password(), found.getPasswordHash()))
-				.orElseThrow(() -> ApiException.unauthorized("INVALID_CREDENTIALS", "이메일 또는 비밀번호가 올바르지 않습니다."));
+		String identifier = firstNonBlank(request.login(), request.username(), request.email());
+		if (identifier == null) {
+			throw ApiException.badRequest("VALIDATION_FAILED", "login: 아이디 또는 이메일이 필요합니다");
+		}
+		var found = identifier.contains("@") ? users.findByEmail(normalizeEmail(identifier))
+				: users.findByUsername(identifier.trim().toLowerCase(Locale.ROOT));
+		User user = found
+				.filter(candidate -> passwordEncoder.matches(request.password(), candidate.getPasswordHash()))
+				.orElseThrow(() -> ApiException.unauthorized("INVALID_CREDENTIALS", "아이디(이메일) 또는 비밀번호가 올바르지 않습니다."));
 		return issueTokens(user.getId());
 	}
 
@@ -154,6 +195,15 @@ public class AuthService {
 		catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException("SHA-256을 사용할 수 없습니다.", e);
 		}
+	}
+
+	private static String firstNonBlank(String... values) {
+		for (String value : values) {
+			if (value != null && !value.isBlank()) {
+				return value;
+			}
+		}
+		return null;
 	}
 
 	static String normalizeEmail(String email) {

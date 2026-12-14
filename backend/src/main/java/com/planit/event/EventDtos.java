@@ -18,6 +18,8 @@ public final class EventDtos {
 	/**
 	 * 생성·수정에 함께 쓴다. version은 수정할 때만 필요하다.
 	 * 수정은 전체 교체다. checklist를 비우거나 빼면 준비물이 모두 지워지고, recurrence를 빼면 반복하지 않는 일정이 된다.
+	 * category(PERSONAL·ASSIGNMENT·GROUP·SCHOOL)와 allDay는 선택이며, 빼면 PERSONAL과 false가 된다.
+	 * allDay가 true면 startsAt·endsAt의 날짜(일정 timezone 기준)만 쓰고 시각은 무시해 시작일 00:00 ~ 종료일 다음 날 00:00으로 저장한다.
 	 */
 	public record EventRequest(
 			@NotBlank @Size(max = 200) String title,
@@ -28,7 +30,9 @@ public final class EventDtos {
 			@Size(max = 255) String location,
 			Long version,
 			@Size(max = 50) List<@NotBlank @Size(max = 200) String> checklist,
-			@Valid RecurrenceRequest recurrence) {
+			@Valid RecurrenceRequest recurrence,
+			@Size(max = 20) String category,
+			Boolean allDay) {
 	}
 
 	/**
@@ -71,6 +75,8 @@ public final class EventDtos {
 	 * startsAt·endsAt은 일정에 저장된 timezone 기준 시각으로 돌려준다.
 	 * 캘린더 조회에서 반복 일정은 회차마다 한 항목이 되며, 이때 id는 원본 일정 id, startsAt·endsAt은 그 회차의 시각,
 	 * occurrenceStartsAt은 회차 시작 시각이다. 반복하지 않는 일정과 단건 조회에서는 occurrenceStartsAt이 null이다.
+	 * sharedToMe가 true면 다른 사람이 내가 속한 그룹에 공유한 읽기 전용 일정이다. sharedTeamIds는 만든 사람에게는 공유 중인 그룹 전체,
+	 * 공유받은 사람에게는 내가 속한 그룹만 담는다(다른 그룹은 알려 주지 않는다).
 	 */
 	public record EventResponse(
 			Long id,
@@ -82,6 +88,8 @@ public final class EventDtos {
 			String timezone,
 			String description,
 			String location,
+			String category,
+			boolean allDay,
 			Long version,
 			Instant createdAt,
 			Instant updatedAt,
@@ -90,7 +98,20 @@ public final class EventDtos {
 			String personalMemo,
 			List<ChecklistItemResponse> checklist,
 			RecurrenceResponse recurrence,
-			OffsetDateTime occurrenceStartsAt) {
+			OffsetDateTime occurrenceStartsAt,
+			boolean sharedToMe,
+			List<Long> sharedTeamIds) {
+
+		/**
+		 * 입력값: 남이 나에게 공유한 일정인지, 공유 그룹 id
+		 * 출력값: 공유 정보를 채운 복사본
+		 * 기능: sharedToMe가 true면 읽기 전용이다. 만든 사람에게는 공유 중인 모든 그룹, 공유받은 사람에게는 내가 속한 그룹만 돌려준다.
+		 */
+		EventResponse withShares(boolean sharedToMe, List<Long> sharedTeamIds) {
+			return new EventResponse(id, teamId, createdBy, title, startsAt, endsAt, timezone, description, location,
+					category, allDay, version, createdAt, updatedAt, hidden, reminderAt, personalMemo, checklist,
+					recurrence, occurrenceStartsAt, sharedToMe, sharedTeamIds);
+		}
 
 		static EventResponse of(Event event, EventUserSetting setting, List<EventChecklistItem> checklist) {
 			ZoneId zone = ZoneId.of(event.getTimezone());
@@ -116,6 +137,8 @@ public final class EventDtos {
 					event.getTimezone(),
 					event.getDescription(),
 					event.getLocation(),
+					event.getCategory().name(),
+					event.isAllDay(),
 					event.getVersion(),
 					event.getCreatedAt(),
 					event.getUpdatedAt(),
@@ -124,9 +147,19 @@ public final class EventDtos {
 					setting == null ? null : setting.getPersonalMemo(),
 					checklist.stream().map(ChecklistItemResponse::of).toList(),
 					RecurrenceResponse.of(event.getRecurrence()),
-					occurrenceStartsAt);
+					occurrenceStartsAt,
+					false,
+					List.of());
 		}
 
+	}
+
+	/** 공유할 그룹 id 목록. 빈 목록이면 공유를 모두 푼다. 최대 50개. */
+	public record ShareRequest(@NotNull @Size(max = 50) List<@NotNull Long> teamIds) {
+	}
+
+	/** 일정이 공유된 그룹 id(오름차순). */
+	public record ShareResponse(List<Long> teamIds) {
 	}
 
 	/** created가 false면 같은 Idempotency-Key로 이미 만든 일정을 돌려준 것. */

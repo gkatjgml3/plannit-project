@@ -1,5 +1,8 @@
 # 기본(운영) 설정. 비밀값에는 기본값을 두지 않는다. 로컬 개발 기본값은 application-local.yml에 있다.
 spring:
+  config:
+    # Gemini 키 파일(저장소 밖, 사용자 폴더). 파일이 없어도 서버는 시작된다. 키는 이 파일 → 환경변수 순으로 찾는다.
+    import: optional:file:${user.home}/.planit/gemini.local.properties
   application:
     name: planit-backend
   datasource:
@@ -26,14 +29,23 @@ springdoc:
     path: /swagger-ui
 
 planit:
+  cors:
+    # 브라우저에서 API를 호출할 수 있는 주소(쉼표로 구분). 운영 기본값은 비어 있어 아무도 허용하지 않는다.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
   jwt:
     # 값이 없으면 서버가 시작되지 않는다(SecurityConfig에서 검사).
     secret: ${JWT_SECRET:}
     access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:30m}
     refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:14d}
   ai:
-    # 사용할 ScheduleAnalyzer 구현. 지금은 fake(개발·테스트용 가짜 분석기)만 있다.
+    # 사용할 ScheduleAnalyzer 구현: fake(개발·테스트용), gemini, auto(키가 있으면 gemini, 없으면 fake. local 프로필 기본값).
     analyzer: ${AI_ANALYZER:fake}
+    gemini:
+      # 키는 여기에 쓰지 않는다. api-key는 키 파일(~/.planit/gemini.local.properties)의 planit.ai.gemini.api-key가 채우고,
+      # 파일에 없거나 비어 있으면 환경변수 GEMINI_API_KEY(env-api-key)를 쓴다.
+      env-api-key: ${GEMINI_API_KEY:}
+      model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+      timeout: ${GEMINI_TIMEOUT:60s}
     fake:
       # 가짜 분석기 확인용: 분석마다 기다릴 시간, 처음 N번 실패시키기
       delay: ${AI_FAKE_DELAY:0s}
@@ -53,11 +65,18 @@ planit:
     # 확정되지 않은 분석의 원본 이미지를 보관하는 기간
     retention: ${IMAGE_RETENTION:7d}
     cleanup-interval: 1h
+  teams:
+    # 초대 코드로 참여할 때 틀린 코드를 이 횟수만큼 입력하면 그 기간 동안 그 사용자의 참여 시도를 막는다.
+    join-max-failures: 5
+    join-failure-window: 10m
   notifications:
     sender: log
     max-attempts: 5
     retry-backoff: 1m
     batch-size: 50
     dispatch-interval: 30s
+  demo:
+    # 데모 데이터(local 프로필에서만 동작). 기본은 꺼짐이며 application-local.yml이 켠다.
+    enabled: false
   scheduling:
     enabled: true

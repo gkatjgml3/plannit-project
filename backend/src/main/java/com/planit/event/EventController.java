@@ -10,6 +10,8 @@ import com.planit.event.EventDtos.CreateResult;
 import com.planit.event.EventDtos.EventRequest;
 import com.planit.event.EventDtos.EventResponse;
 import com.planit.event.EventDtos.SettingsRequest;
+import com.planit.event.EventDtos.ShareRequest;
+import com.planit.event.EventDtos.ShareResponse;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -43,12 +45,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class EventController {
 
 	private static final String EVENT_ERRORS = "오류: 400 VALIDATION_FAILED(제목 등), 400 INVALID_REQUEST_BODY(없는 날짜 등), "
-			+ "400 INVALID_TIME_RANGE, 400 INVALID_TIMEZONE, 400 INVALID_RECURRENCE";
+			+ "400 INVALID_TIME_RANGE, 400 INVALID_TIMEZONE, 400 INVALID_RECURRENCE, 400 INVALID_CATEGORY";
 
 	private final EventService eventService;
+	private final EventShareService shareService;
 
-	public EventController(EventService eventService) {
+	public EventController(EventService eventService, EventShareService shareService) {
 		this.eventService = eventService;
+		this.shareService = shareService;
 	}
 
 	/** 입력값: 일정 값, 선택 Idempotency-Key / 출력값: 201(새로 만듦) 또는 200(같은 요청 재시도) / 기능: 개인 일정 생성. */
@@ -56,9 +60,13 @@ public class EventController {
 	@Operation(summary = "개인 일정 만들기", description = "checklist는 준비물 목록(최대 50개), recurrence는 반복 규칙"
 			+ "(DAILY·WEEKLY·MONTHLY, interval, until 또는 count, WEEKLY의 byDays). 반복 회차는 저장하지 않고 조회할 때 펼친다.\n\n"
 			+ "Idempotency-Key를 보내면 같은 키·같은 내용의 재시도는 처음 만든 일정을 200으로 돌려주고, "
-			+ "같은 키를 다른 내용에 쓰면 409 IDEMPOTENCY_KEY_REUSED.\n\n" + EVENT_ERRORS
+			+ "같은 키를 다른 내용에 쓰면 409 IDEMPOTENCY_KEY_REUSED.\n\n"
+			+ "category는 PERSONAL(기본)·ASSIGNMENT·GROUP·SCHOOL, allDay는 기본 false. allDay가 true면 startsAt·endsAt의 날짜만 쓰고 "
+			+ "시작일 00:00 ~ 종료일 다음 날 00:00으로 저장한다(응답의 값을 그대로 다시 보내도 같은 일정).\n\n" + EVENT_ERRORS
 			+ ", 400 INVALID_IDEMPOTENCY_KEY, 409 IDEMPOTENCY_KEY_REUSED")
-	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.EVENT_REQUEST)))
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = {
+			@ExampleObject(name = "시간이 있는 일정", value = ApiExamples.EVENT_REQUEST),
+			@ExampleObject(name = "종일 일정(12/24~12/25)", value = ApiExamples.EVENT_ALL_DAY_REQUEST) }))
 	@ApiResponse(responseCode = "201", content = @Content(examples = @ExampleObject(value = ApiExamples.EVENT)))
 	@ApiResponse(responseCode = "200", description = "같은 Idempotency-Key·같은 내용으로 이미 만든 일정")
 	@ApiResponse(responseCode = "400", content = @Content(examples = @ExampleObject(value = """
@@ -140,6 +148,31 @@ public class EventController {
 	public EventResponse updateSettings(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id,
 			@Valid @RequestBody SettingsRequest request) {
 		return eventService.updateSettings(CurrentUser.id(jwt), id, request);
+	}
+
+	/** 입력값: 일정 id / 출력값: 공유 중인 그룹 id / 기능: 일정을 만든 사람만 조회할 수 있다. */
+	@GetMapping("/{id}/shares")
+	@Operation(summary = "일정 공유 그룹 조회", description = "이 개인 일정이 공유된 그룹 id(오름차순). 일정을 만든 사람만 볼 수 있다.\n\n"
+			+ "오류: 400 TEAM_EVENT_NOT_SHAREABLE, 403 NOT_EVENT_EDITOR(공유받은 사람), 404 EVENT_NOT_FOUND")
+	@ApiResponse(responseCode = "200", content = @Content(examples = @ExampleObject(value = ApiExamples.SHARES)))
+	public ShareResponse getShares(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+		return shareService.get(CurrentUser.id(jwt), id);
+	}
+
+	/** 입력값: 일정 id, 공유할 그룹 id 목록 / 출력값: 바뀐 공유 목록 / 기능: 공유 목록을 통째로 바꾼다(일정을 복사하지 않음). */
+	@PutMapping("/{id}/shares")
+	@Operation(summary = "일정 공유 그룹 바꾸기", description = "내 개인 일정을 공유할 그룹 목록을 **통째로** 바꾼다. 빈 목록이면 공유를 푼다. "
+			+ "일정을 복사하지 않고 연결만 저장한다. 공유받은 그룹의 팀원에게는 캘린더 조회에 이 일정이 읽기 전용(`sharedToMe: true`)으로 나오고, "
+			+ "그룹을 떠나면 더 이상 보이지 않는다. 일정을 만든 사람만 바꿀 수 있고, 내가 속한 그룹에만 공유할 수 있다. "
+			+ "속하지 않은 그룹이 하나라도 있으면 아무것도 바뀌지 않는다.\n\n"
+			+ "오류: 400 VALIDATION_FAILED, 400 TEAM_EVENT_NOT_SHAREABLE, 403 NOT_TEAM_MEMBER, 403 NOT_EVENT_EDITOR, 404 EVENT_NOT_FOUND")
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.SHARES_REQUEST)))
+	@ApiResponse(responseCode = "200", content = @Content(examples = @ExampleObject(value = ApiExamples.SHARES)))
+	@ApiResponse(responseCode = "403", description = "NOT_TEAM_MEMBER", content = @Content(examples = @ExampleObject(value = """
+			{"code": "NOT_TEAM_MEMBER", "message": "속하지 않은 그룹에는 공유할 수 없습니다."}""")))
+	public ShareResponse putShares(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id,
+			@Valid @RequestBody ShareRequest request) {
+		return shareService.replace(CurrentUser.id(jwt), id, request.teamIds());
 	}
 
 	/** 새로 만들었으면 201, 같은 Idempotency-Key로 이미 만든 일정이면 200. */

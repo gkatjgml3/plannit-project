@@ -9,6 +9,7 @@ import com.planit.event.EventDtos.EventRequest;
 import com.planit.event.EventDtos.EventResponse;
 import com.planit.event.EventService;
 import com.planit.team.TeamDtos.AddMemberRequest;
+import com.planit.team.TeamDtos.JoinRequest;
 import com.planit.team.TeamDtos.MemberResponse;
 import com.planit.team.TeamDtos.TeamRequest;
 import com.planit.team.TeamDtos.TeamResponse;
@@ -52,15 +53,35 @@ public class TeamController {
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
-	@Operation(summary = "팀 만들기", description = "만든 사람이 팀장(OWNER)이 된다.\n\n오류: 400 VALIDATION_FAILED")
+	@Operation(summary = "팀 만들기", description = "만든 사람이 팀장(OWNER)이 된다. description(최대 200자)과 "
+			+ "color(violet·blue·green·orange·pink·yellow, 기본 violet)는 선택이다. 고유한 초대 코드(inviteCode, PLN-XXXXXXXX)가 발급되며 "
+			+ "팀원에게만 보인다.\n\n오류: 400 VALIDATION_FAILED, 400 INVALID_COLOR")
 	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.TEAM_REQUEST)))
 	@ApiResponse(responseCode = "201", content = @Content(examples = @ExampleObject(value = ApiExamples.TEAM)))
 	public TeamResponse create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody TeamRequest request) {
-		return teamService.create(CurrentUser.id(jwt), request.name());
+		return teamService.create(CurrentUser.id(jwt), request.name(), request.description(), request.color());
+	}
+
+	/** 입력값: 초대 코드 / 출력값: 201과 참여한 팀 / 기능: 코드로 일반 팀원으로 참여한다. */
+	@PostMapping("/join")
+	@ResponseStatus(HttpStatus.CREATED)
+	@Operation(summary = "초대 코드로 팀 참여", description = "코드(대소문자 무관)로 일반 팀원(MEMBER)이 되어 참여한다.\n\n"
+			+ "무작정 대입 방지: 한 사용자가 10분 안에 틀린 코드를 5번 입력하면 그 사용자는 맞는 코드도 10분 동안 막힌다(429).\n\n"
+			+ "오류: 400 VALIDATION_FAILED, 404 TEAM_CODE_NOT_FOUND, 409 ALREADY_TEAM_MEMBER, 429 TOO_MANY_JOIN_ATTEMPTS")
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.JOIN_REQUEST)))
+	@ApiResponse(responseCode = "201", content = @Content(examples = @ExampleObject(value = ApiExamples.TEAM_JOINED)))
+	@ApiResponse(responseCode = "404", description = "TEAM_CODE_NOT_FOUND", content = @Content(examples = @ExampleObject(value = """
+			{"code": "TEAM_CODE_NOT_FOUND", "message": "초대 코드가 올바르지 않습니다."}""")))
+	@ApiResponse(responseCode = "409", description = "ALREADY_TEAM_MEMBER", content = @Content(examples = @ExampleObject(value = """
+			{"code": "ALREADY_TEAM_MEMBER", "message": "이미 이 팀의 팀원입니다."}""")))
+	@ApiResponse(responseCode = "429", description = "TOO_MANY_JOIN_ATTEMPTS", content = @Content(examples = @ExampleObject(value = """
+			{"code": "TOO_MANY_JOIN_ATTEMPTS", "message": "초대 코드를 너무 많이 틀렸습니다. 약 10분 뒤에 다시 시도하세요."}""")))
+	public TeamResponse join(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody JoinRequest request) {
+		return teamService.join(CurrentUser.id(jwt), request.code());
 	}
 
 	@GetMapping
-	@Operation(summary = "내가 속한 팀 목록")
+	@Operation(summary = "내가 속한 팀 목록", description = "각 팀의 description·color·inviteCode(팀원에게만 보임)를 포함한다.")
 	@ApiResponse(responseCode = "200", content = @Content(examples = @ExampleObject(value = "[" + ApiExamples.TEAM + "]")))
 	public List<TeamResponse> listMine(@AuthenticationPrincipal Jwt jwt) {
 		return teamService.listMine(CurrentUser.id(jwt));

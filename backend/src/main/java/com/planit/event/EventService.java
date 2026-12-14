@@ -4,7 +4,9 @@ import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -44,11 +47,14 @@ public class EventService {
 	private final EventChecklistItemRepository checklistItems;
 	private final TeamMemberRepository members;
 	private final NotificationService notifications;
+	private final EventShareRepository shares;
 	private final TransactionTemplate tx;
 
 	public EventService(EventRepository events, EventUserSettingRepository settings,
 			EventChecklistItemRepository checklistItems, TeamMemberRepository members,
-			NotificationService notifications, PlatformTransactionManager transactionManager) {
+			NotificationService notifications, EventShareRepository shares,
+			PlatformTransactionManager transactionManager) {
+		this.shares = shares;
 		this.events = events;
 		this.settings = settings;
 		this.checklistItems = checklistItems;
@@ -59,7 +65,8 @@ public class EventService {
 
 	/** 검증을 마친 새 일정 값. 분석 확정처럼 다른 기능에서 일정을 만들 때도 쓴다. */
 	public record NewEventData(String title, Instant startsAt, Instant endsAt, String timezone, String description,
-			String location, List<String> checklist, RecurrenceRule recurrence) {
+			String location, List<String> checklist, RecurrenceRule recurrence, EventCategory category,
+			boolean allDay) {
 	}
 
 	/**
@@ -73,7 +80,8 @@ public class EventService {
 		NewEventData data = validate(request);
 		String requestId = normalizeRequestId(idempotencyKey);
 		String fingerprint = RequestFingerprint.of(teamId, data.title(), data.startsAt(), data.endsAt(),
-				data.timezone(), data.description(), data.location(), data.checklist(), data.recurrence());
+				data.timezone(), data.description(), data.location(), data.checklist(), data.recurrence(),
+				data.category(), data.allDay());
 
 		if (requestId != null) {
 			Optional<Event> existing = events.findByCreatedByAndRequestId(userId, requestId);
@@ -112,7 +120,7 @@ public class EventService {
 	private Event insert(Long userId, Long teamId, NewEventData data, String requestId, String fingerprint) {
 		Event event = new Event(teamId, userId, requestId, fingerprint);
 		event.update(data.title(), data.startsAt(), data.endsAt(), data.timezone(), data.description(),
-				data.location());
+				data.location(), data.category(), data.allDay());
 		event.setRecurrence(data.recurrence());
 		Event saved = events.saveAndFlush(event);
 		saveChecklist(saved.getId(), data.checklist());
@@ -161,18 +169,28 @@ public class EventService {
 				.findByEventIdInOrderByEventIdAscSortOrderAsc(ids)
 				.stream().collect(Collectors.groupingBy(EventChecklistItem::getEventId));
 
+		Map<Long, List<Long>> sharedTeamsByEvent = shares.findByIdEventIdIn(ids).stream()
+				.collect(Collectors.groupingBy(EventShare::getEventId,
+						Collectors.mapping(EventShare::getTeamId, Collectors.toList())));
+		Set<Long> myTeamIds = sharedTeamsByEvent.isEmpty() ? Set.of()
+				: members.findByIdUserId(userId).stream().map(TeamMember::getTeamId).collect(Collectors.toSet());
+
 		List<EventResponse> result = new ArrayList<>();
 		for (Event event : found) {
 			EventUserSetting setting = settingByEvent.get(event.getId());
 			List<EventChecklistItem> checklist = checklistByEvent.getOrDefault(event.getId(), List.of());
+			boolean sharedToMe = !event.isTeamEvent() && !event.getCreatedBy().equals(userId);
+			List<Long> sharedTeamIds = visibleShareTeamIds(sharedTeamsByEvent.getOrDefault(event.getId(), List.of()),
+					sharedToMe, myTeamIds);
 			RecurrenceRule rule = event.getRecurrence();
 			if (rule == null) {
-				result.add(EventResponse.of(event, setting, checklist));
+				result.add(EventResponse.of(event, setting, checklist).withShares(sharedToMe, sharedTeamIds));
 				continue;
 			}
 			for (RecurrenceRule.Occurrence occurrence : rule.expand(event.getStartsAt(), event.getEndsAt(),
 					ZoneId.of(event.getTimezone()), start, end)) {
-				result.add(EventResponse.ofOccurrence(event, setting, checklist, occurrence));
+				result.add(EventResponse.ofOccurrence(event, setting, checklist, occurrence)
+						.withShares(sharedToMe, sharedTeamIds));
 			}
 		}
 		result.sort(Comparator.comparing((EventResponse r) -> r.startsAt().toInstant()).thenComparing(EventResponse::id));
@@ -203,7 +221,7 @@ public class EventService {
 		}
 		Instant previousStart = event.getStartsAt();
 		event.update(data.title(), data.startsAt(), data.endsAt(), data.timezone(), data.description(),
-				data.location());
+				data.location(), data.category(), data.allDay());
 		event.setRecurrence(data.recurrence());
 		event.touch();
 		Event saved = events.saveAndFlush(event);
@@ -259,14 +277,19 @@ public class EventService {
 		if (!Objects.equals(previousReminder, reminderAt)) {
 			notifications.reminderChanged(eventId, userId, reminderAt);
 		}
-		return EventResponse.of(event, settings.save(setting), checklistItems.findByEventIdOrderBySortOrder(eventId));
+		return withShareInfo(
+				EventResponse.of(event, settings.save(setting), checklistItems.findByEventIdOrderBySortOrder(eventId)),
+				event, userId);
 	}
 
-	/** 볼 수 없는 일정은 존재 여부도 알려주지 않도록 404로 응답한다. */
-	private Event findVisible(Long userId, Long eventId) {
+	/**
+	 * 볼 수 없는 일정은 존재 여부도 알려주지 않도록 404로 응답한다.
+	 * 개인 일정은 만든 사람과, 그 일정이 공유된 그룹에 지금 속한 사람이 볼 수 있다(후자는 읽기 전용).
+	 */
+	Event findVisible(Long userId, Long eventId) {
 		return events.findByIdAndDeletedAtIsNull(eventId)
 				.filter(e -> e.isTeamEvent() ? members.isMember(e.getTeamId(), userId)
-						: e.getCreatedBy().equals(userId))
+						: e.getCreatedBy().equals(userId) || shares.isSharedToMember(e.getId(), userId))
 				.orElseThrow(() -> ApiException.notFound("EVENT_NOT_FOUND", "일정을 찾을 수 없습니다."));
 	}
 
@@ -284,8 +307,26 @@ public class EventService {
 	}
 
 	private EventResponse toResponse(Event event, Long userId) {
-		return EventResponse.of(event, settings.findSetting(event.getId(), userId).orElse(null),
-				checklistItems.findByEventIdOrderBySortOrder(event.getId()));
+		return withShareInfo(EventResponse.of(event, settings.findSetting(event.getId(), userId).orElse(null),
+				checklistItems.findByEventIdOrderBySortOrder(event.getId())), event, userId);
+	}
+
+	/** 입력값: 응답, 일정, 보는 사람 / 출력값: 공유 정보를 채운 응답 / 기능: 개인 일정의 공유 여부와 그룹을 알려 준다. */
+	private EventResponse withShareInfo(EventResponse response, Event event, Long userId) {
+		if (event.isTeamEvent()) {
+			return response;
+		}
+		boolean sharedToMe = !event.getCreatedBy().equals(userId);
+		List<Long> teamIds = shares.findByIdEventId(event.getId()).stream().map(EventShare::getTeamId).toList();
+		Set<Long> myTeamIds = sharedToMe
+				? members.findByIdUserId(userId).stream().map(TeamMember::getTeamId).collect(Collectors.toSet())
+				: Set.of();
+		return response.withShares(sharedToMe, visibleShareTeamIds(teamIds, sharedToMe, myTeamIds));
+	}
+
+	/** 만든 사람에게는 공유 그룹 전체, 공유받은 사람에게는 내가 속한 그룹만 오름차순으로 돌려준다. */
+	private static List<Long> visibleShareTeamIds(List<Long> teamIds, boolean sharedToMe, Set<Long> myTeamIds) {
+		return teamIds.stream().filter(id -> !sharedToMe || myTeamIds.contains(id)).sorted().toList();
 	}
 
 	private void saveChecklist(Long eventId, List<String> checklist) {
@@ -299,19 +340,40 @@ public class EventService {
 				.toList();
 	}
 
-	/** 입력값: 요청 / 출력값: 검증한 일정 값 / 기능: 시간대·시작<종료·반복 규칙을 검사하고 준비물 공백을 정리한다. */
+	/**
+	 * 입력값: 요청 / 출력값: 검증한 일정 값
+	 * 기능: 시간대·분류·시작<종료·반복 규칙을 검사하고 준비물 공백을 정리한다.
+	 * allDay가 true면 시각 부분을 버리고 시작일 00:00 ~ 종료일 다음 날 00:00으로 맞춘다(이미지 분석 확정과 같은 규칙).
+	 * 응답으로 받은 종일 일정 값을 그대로 다시 보내도 하루씩 늘지 않도록, 종료 시각이 종료일 00:00이고
+	 * 시작일보다 뒤 날짜면 이미 "다음 날 00:00" 형태로 보고 하루를 뺀 날짜를 종료일로 쓴다.
+	 */
 	private NewEventData validate(EventRequest request) {
 		ZoneId zone = parseZone(request.timezone());
+		EventCategory category = EventCategory.parse(request.category());
+		boolean allDay = Boolean.TRUE.equals(request.allDay());
 		Instant startsAt = request.startsAt().toInstant();
 		Instant endsAt = request.endsAt().toInstant();
-		if (!endsAt.isAfter(startsAt)) {
+		if (allDay) {
+			LocalDate startDate = startsAt.atZone(zone).toLocalDate();
+			ZonedDateTime endLocal = endsAt.atZone(zone);
+			LocalDate endDate = endLocal.toLocalDate();
+			if (endLocal.toLocalTime().equals(LocalTime.MIDNIGHT) && endDate.isAfter(startDate)) {
+				endDate = endDate.minusDays(1);
+			}
+			if (endDate.isBefore(startDate)) {
+				throw ApiException.badRequest("INVALID_TIME_RANGE", "종료 날짜는 시작 날짜보다 빠를 수 없습니다.");
+			}
+			startsAt = startDate.atStartOfDay(zone).toInstant();
+			endsAt = endDate.plusDays(1).atStartOfDay(zone).toInstant();
+		}
+		else if (!endsAt.isAfter(startsAt)) {
 			throw ApiException.badRequest("INVALID_TIME_RANGE", "종료 시간은 시작 시간보다 늦어야 합니다.");
 		}
 		List<String> checklist = request.checklist() == null ? List.of()
 				: request.checklist().stream().map(String::trim).toList();
 		RecurrenceRule recurrence = parseRecurrence(request.recurrence(), startsAt.atZone(zone).toLocalDate());
 		return new NewEventData(request.title().trim(), startsAt, endsAt, request.timezone(), request.description(),
-				request.location(), checklist, recurrence);
+				request.location(), checklist, recurrence, category, allDay);
 	}
 
 	private static RecurrenceRule parseRecurrence(RecurrenceRequest request, LocalDate startDate) {

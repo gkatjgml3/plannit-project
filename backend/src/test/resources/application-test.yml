@@ -5,6 +5,11 @@ spring:
     password:
 
 planit:
+  ai:
+    # 테스트는 개발 컴퓨터의 키와 상관없이 항상 가짜 분석기를 쓴다.
+    analyzer: fake
+  cors:
+    allowed-origins: http://localhost:4173
   jwt:
     secret: test-secret-for-unit-tests-0123456789abcdef
   storage:

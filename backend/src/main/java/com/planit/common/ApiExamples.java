@@ -12,9 +12,20 @@ public final class ApiExamples {
 	// ---------- 인증 ----------
 	public static final String SIGNUP_REQUEST = """
 			{"email": "student@example.com", "password": "password123", "name": "김학생"}""";
+	public static final String SIGNUP_WITH_AGREEMENTS_REQUEST = """
+			{"email": "student@example.com", "password": "password123", "name": "김학생",
+			 "agreements": {"service": true, "privacy": true, "notification": false}}""";
+	public static final String SIGNUP_WITH_USERNAME_REQUEST = """
+			{"username": "kim_student", "email": "student@example.com", "password": "password123",
+			 "agreements": {"service": true, "privacy": true, "notification": true}}""";
 	public static final String USER = """
-			{"id": 1, "email": "student@example.com", "name": "김학생"}""";
+			{"id": 1, "email": "student@example.com", "name": "김학생", "username": "kim_student",
+			 "school": "한국고등학교", "grade": "2학년"}""";
+	public static final String PROFILE_REQUEST = """
+			{"name": "김학생", "school": "한국고등학교", "grade": "2학년"}""";
 	public static final String LOGIN_REQUEST = """
+			{"login": "kim_student", "password": "password123"}""";
+	public static final String LOGIN_EMAIL_REQUEST = """
 			{"email": "student@example.com", "password": "password123"}""";
 	public static final String TOKENS = """
 			{"accessToken": "eyJhbGciOiJIUzI1NiJ9...", "tokenType": "Bearer", "expiresIn": 1800,
@@ -22,12 +33,56 @@ public final class ApiExamples {
 	public static final String REFRESH_REQUEST = """
 			{"refreshToken": "q3k9...43자 임의 문자열"}""";
 
+	// ---------- 시간표 ----------
+	public static final String TIMETABLE_REQUEST = """
+			{"classes": [{"day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "color": "violet"},
+			             {"day": "TUE", "period": 1, "title": "일본어", "teacher": "김선생", "room": "2-3", "color": "blue"},
+			             {"day": "MON", "period": 8, "title": "코딩 동아리", "fixedTime": {"start": "16:30", "end": "17:30"}}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10", "label": "1교시"}, {"period": 2, "start": "09:20", "end": "10:10"},
+			                 {"period": 8, "start": "16:10", "end": "17:00", "label": "방과후", "isAfterSchool": true}],
+			 "lunchTime": {"start": "12:10", "end": "13:00"},
+			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+			                  "cleaning": {"label": "청소", "start": "15:50", "end": "16:00", "note": "14:50~15:00"},
+			                  "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}}}""";
+	public static final String TIMETABLE = """
+			{"classes": [{"id": 1, "day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "color": "violet"},
+			             {"id": 2, "day": "TUE", "period": 1, "title": "일본어", "teacher": "김선생", "room": "2-3", "color": "blue"}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}, {"period": 2, "start": "09:20", "end": "10:10"}],
+			 "lunchTime": {"start": "12:10", "end": "13:00"},
+			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+			                  "cleaning": {"label": "청소", "start": "15:50", "end": "16:00", "note": "14:50~15:00"},
+			                  "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}},
+			 "updatedAt": "2026-12-14T12:00:00Z"}""";
+	public static final String TIMETABLE_EMPTY = """
+			{"classes": [], "periodTimes": [], "lunchTime": null,
+			 "routineTimes": {"morning": null, "cleaning": null, "homeroom": null}, "updatedAt": null}""";
+
+	public static final String TIMETABLE_EXTRACT = """
+			{"classes": [{"day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "uncertain": false},
+			             {"day": "TUE", "period": 4, "title": "공통국어(손)", "teacher": "", "room": "", "uncertain": false},
+			             {"day": "WED", "period": 6, "title": "동아리·멘토링", "teacher": "", "room": "", "uncertain": false},
+			             {"day": "WED", "period": 7, "title": "동아리·멘토링", "teacher": "", "room": "", "uncertain": true}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}, {"period": 2, "start": "09:20", "end": "10:10"}],
+			 "lunchTime": {"start": "12:10", "end": "13:00"},
+			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+			                  "cleaning": null,
+			                  "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}},
+			 "warnings": ["수요일 6~7교시가 한 칸으로 합쳐져 있어요"]}""";
+	public static final String TIMETABLE_EXTRACT_NOT_A_TABLE = """
+			{"classes": [], "periodTimes": [], "lunchTime": null,
+			 "routineTimes": {"morning": null, "cleaning": null, "homeroom": null},
+			 "warnings": ["시간표가 아닌 사진으로 보여요."]}""";
+
 	// ---------- 일정 ----------
 	public static final String EVENT_REQUEST = """
 			{"title": "수학 학원", "startsAt": "2026-11-02T09:00:00+09:00", "endsAt": "2026-11-02T10:00:00+09:00",
 			 "timezone": "Asia/Seoul", "description": "3단원", "location": "본관 302호",
+			 "category": "ASSIGNMENT", "allDay": false,
 			 "checklist": ["교과서", "필통"],
 			 "recurrence": {"frequency": "WEEKLY", "interval": 1, "until": "2026-12-31", "byDays": ["MO", "WE"]}}""";
+	public static final String EVENT_ALL_DAY_REQUEST = """
+			{"title": "방학식", "startsAt": "2026-12-24T00:00:00+09:00", "endsAt": "2026-12-26T00:00:00+09:00",
+			 "timezone": "Asia/Seoul", "category": "SCHOOL", "allDay": true}""";
 	public static final String EVENT_UPDATE_REQUEST = """
 			{"title": "수학 학원(시간 변경)", "startsAt": "2026-11-02T10:00:00+09:00",
 			 "endsAt": "2026-11-02T11:00:00+09:00", "timezone": "Asia/Seoul", "version": 0,
@@ -35,7 +90,7 @@ public final class ApiExamples {
 	public static final String EVENT = """
 			{"id": 10, "teamId": null, "createdBy": 1, "title": "수학 학원",
 			 "startsAt": "2026-11-02T09:00:00+09:00", "endsAt": "2026-11-02T10:00:00+09:00", "timezone": "Asia/Seoul",
-			 "description": "3단원", "location": "본관 302호", "version": 0,
+			 "description": "3단원", "location": "본관 302호", "category": "ASSIGNMENT", "allDay": false, "version": 0,
 			 "createdAt": "2026-10-24T01:00:00Z", "updatedAt": "2026-10-24T01:00:00Z",
 			 "hidden": false, "reminderAt": null, "personalMemo": null,
 			 "checklist": [{"id": 1, "content": "교과서", "sortOrder": 0}, {"id": 2, "content": "필통", "sortOrder": 1}],
@@ -44,23 +99,33 @@ public final class ApiExamples {
 	public static final String CALENDAR = """
 			[{"id": 10, "teamId": null, "createdBy": 1, "title": "수학 학원",
 			  "startsAt": "2026-11-04T09:00:00+09:00", "endsAt": "2026-11-04T10:00:00+09:00", "timezone": "Asia/Seoul",
-			  "version": 0, "hidden": false, "checklist": [{"id": 1, "content": "교과서", "sortOrder": 0}],
+			  "category": "ASSIGNMENT", "allDay": false, "version": 0, "hidden": false, "checklist": [{"id": 1, "content": "교과서", "sortOrder": 0}],
 			  "recurrence": {"frequency": "WEEKLY", "interval": 1, "until": "2026-12-31", "count": null, "byDays": ["MO", "WE"]},
 			  "occurrenceStartsAt": "2026-11-04T09:00:00+09:00"},
 			 {"id": 12, "teamId": 3, "createdBy": 2, "title": "동아리 회의",
 			  "startsAt": "2026-11-05T17:00:00+09:00", "endsAt": "2026-11-05T18:00:00+09:00", "timezone": "Asia/Seoul",
-			  "version": 1, "hidden": false, "checklist": [], "recurrence": null, "occurrenceStartsAt": null}]""";
+			  "category": "GROUP", "allDay": false, "version": 1, "hidden": false, "checklist": [], "recurrence": null, "occurrenceStartsAt": null}]""";
 	public static final String VERSION_CONFLICT = """
 			{"code": "EVENT_VERSION_CONFLICT", "message": "다른 곳에서 먼저 수정되었습니다. 현재 값을 확인한 뒤 다시 시도하세요.",
 			 "current": {"id": 10, "title": "다른 사람이 바꾼 제목", "version": 1, "...": "일정 전체 값"}}""";
+	public static final String SHARES_REQUEST = """
+			{"teamIds": [3, 5]}""";
+	public static final String SHARES = """
+			{"teamIds": [3, 5]}""";
 	public static final String SETTINGS_REQUEST = """
 			{"hidden": false, "reminderAt": "2026-11-02T08:30:00+09:00", "personalMemo": "숙제 챙기기"}""";
 
 	// ---------- 팀 ----------
 	public static final String TEAM_REQUEST = """
-			{"name": "1학년 3반"}""";
+			{"name": "1학년 3반", "description": "수행평가 일정을 같이 챙겨요", "color": "blue"}""";
 	public static final String TEAM = """
-			{"id": 3, "name": "1학년 3반", "myRole": "OWNER", "createdAt": "2026-10-24T01:00:00Z"}""";
+			{"id": 3, "name": "1학년 3반", "description": "수행평가 일정을 같이 챙겨요", "color": "blue",
+			 "inviteCode": "PLN-7K2M9QXA", "myRole": "OWNER", "createdAt": "2026-10-24T01:00:00Z"}""";
+	public static final String JOIN_REQUEST = """
+			{"code": "PLN-7K2M9QXA"}""";
+	public static final String TEAM_JOINED = """
+			{"id": 3, "name": "1학년 3반", "description": "수행평가 일정을 같이 챙겨요", "color": "blue",
+			 "inviteCode": "PLN-7K2M9QXA", "myRole": "MEMBER", "createdAt": "2026-10-24T01:00:00Z"}""";
 	public static final String MEMBER_REQUEST = """
 			{"email": "friend@example.com"}""";
 	public static final String MEMBER = """
