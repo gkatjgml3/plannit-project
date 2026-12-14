@@ -133,7 +133,7 @@ test("홈은 기기 날짜의 마감과 시간순 일정을 보여 주며 고른
   click("navigate", { view: "home" });
   assert.match(root.innerHTML, /<h1>10월 23일 금요일<\/h1>/u);
   assert.match(root.innerHTML, /안녕하세요, 서희님!/u);
-  assert.match(root.innerHTML, /오늘의 일정/u);
+  assert.match(root.innerHTML, /오늘 일정/u);
   assert.match(root.innerHTML, /영어 과제 제출/u);
   assert.match(root.innerHTML, /23:59까지/u);
   assert.match(root.innerHTML, /schedule-card is-class/u);

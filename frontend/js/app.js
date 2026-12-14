@@ -333,7 +333,7 @@ function renderLogin() {
     <section class="screen auth-screen login-screen">
       <header class="auth-heading">
         <h1 class="brand-name">PLANIT</h1>
-        <p class="login-tagline">학교 수업부터 내 할 일까지,<br />오늘 하루를 한눈에.</p>
+        <p class="login-tagline">시간표와 일정을<br />한 곳에서 관리하세요.</p>
       </header>
       <form class="auth-form" data-form="login" novalidate>
         ${renderAccountFields(state.login)}
@@ -611,7 +611,7 @@ function renderHome() {
 
         <section class="schedule-section" aria-label="${heading} 일정">
           <div class="schedule-heading">
-            <h2>${isToday ? "오늘의 일정" : "이날의 일정"}</h2>
+            <h2>${isToday ? "오늘 일정" : "선택한 날 일정"}</h2>
             ${schedules.length ? `<div class="schedule-filters" role="group" aria-label="일정 필터">
               ${filters.map(([value, label]) => `<button class="${state.homeFilter === value ? "is-active" : ""}" type="button" data-action="set-filter" data-filter="${value}" aria-pressed="${state.homeFilter === value}">${label}</button>`).join("")}
             </div>` : ""}
@@ -1267,7 +1267,7 @@ function renderCalendarGrid() {
 // 기능: 일정의 종류를 보여 주고 일정 상세로 연결한다.
 function renderCalendarEvents(events, showDate = false) {
   if (!events.length) {
-    return `<div class="calendar-empty"><strong>등록된 일정이 없어요</strong><p>+ 버튼을 눌러 새 일정을 추가해 보세요.</p></div>`;
+    return `<div class="calendar-empty"><strong>등록된 일정이 없어요</strong><p>+ 버튼으로 일정을 추가할 수 있어요.</p></div>`;
   }
 
   const kindLabels = { group: "공유", personal: "개인", deadline: "마감" };
