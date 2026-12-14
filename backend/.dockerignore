@@ -1,0 +1,22 @@
+# 빌드 결과·캐시
+build/
+.gradle/
+bin/
+out/
+# 로컬에서 만든 이미지 저장 폴더와 로그
+data/
+*.log
+# 로컬 설정·키(있더라도 이미지에 들어가면 안 된다)
+.env
+.env.*
+*.local.properties
+.planit/
+# 편집기·버전 관리
+.git/
+.idea/
+.vscode/
+*.iml
+# 문서
+README.md
+Dockerfile
+.dockerignore
