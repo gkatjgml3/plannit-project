@@ -4,6 +4,11 @@ const deviceToday = new Date();
 const deviceTodayKey = toDateKey(deviceToday.getFullYear(), deviceToday.getMonth() + 1, deviceToday.getDate());
 const defaultAfterSchoolPeriod = Object.freeze({ period: 8, label: "방과후", start: "16:10", end: "17:00", isAfterSchool: true });
 const timetableWeekdays = ["월", "화", "수", "목", "금"];
+// 새로고침 뒤에 그대로 다시 열 수 있는 화면과 주소 해시 이름
+const restorableViewHashes = Object.freeze({
+  home: "home", timetable: "timetable", calendar: "calendar", my: "my", settings: "settings",
+  notifications: "notifications", groups: "groups", termsInfo: "terms-info",
+});
 // api.js가 불러와졌을 때만 서버 연동 모드로 동작한다. 테스트처럼 api.js 없이 불러오면 기존 로컬 동작을 그대로 쓴다.
 // 서버 주소는 window.PLANIT_API_BASE로 바꿀 수 있고 fetch도 window.fetch를 바꿔 끼울 수 있다.
 const planitApi = window.PlanitApi ?? null;
@@ -42,6 +47,7 @@ const state = {
   },
   // 서버 연동 상태: 시작 복원 중 여부, 진행 중인 요청 수, 화면 위 안내 줄의 오류와 다시 시도 작업, 폼별 오류 문구
   booting: false,
+  hashReady: false,
   dataStatus: { loading: 0, error: "" },
   retryTask: null,
   authError: "",
@@ -283,6 +289,7 @@ function resetServerData() {
 // 기능: 토큰을 더 쓸 수 없을 때 데이터를 비우고 로그인 화면으로 보낸다.
 function handleAuthLost() {
   if (!api) return;
+  state.hashReady = false;
   resetServerData();
   state.currentView = "login";
   state.login = { username: "", password: "" };
@@ -2523,8 +2530,132 @@ async function enterApp(me) {
   state.authError = "";
   state.signupError = "";
   state.selectedDate = deviceTodayKey;
-  state.currentView = "home";
-  await runServerTask(loadAllData, { retry: loadAllData });
+  const target = parseViewHash(window.location?.hash);
+  state.currentView = target && !target.id ? target.view : "home";
+  const loadAndRestore = async () => {
+    await loadAllData();
+    if (target?.id) await openHashTarget(target);
+  };
+  await runServerTask(loadAndRestore, { retry: loadAllData });
+  state.hashReady = true;
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 현재 화면을 새로고침 뒤에 다시 열 수 있는 주소 해시(예: #calendar, #event/5)
+// 기능: 목록·상세 화면은 그대로 가리키고, 작성 중인 폼·사진 분석·촬영 같은 화면은 부모 화면을 가리킨다.
+function getViewHash() {
+  const parents = {
+    eventForm: "calendar", upload: "home", camera: "home", cameraReview: "home", extractionResults: "home", search: "home",
+    profileEdit: "my", groupCreate: "groups", groupJoin: "groups", timetableSettings: "timetable",
+    timetableImport: state.timetableImport?.returnView === "my" ? "my" : "timetable",
+  };
+  const view = state.currentView;
+  if (view === "eventDetail" && state.selectedEventId !== null) return `#event/${state.selectedEventId}`;
+  if (view === "groupDetail" && state.selectedGroupId !== null) return `#group/${state.selectedGroupId}`;
+  const shown = restorableViewHashes[view] ? view : (parents[view] ?? "home");
+  return `#${restorableViewHashes[shown] ?? "home"}`;
+}
+
+// 입력값: 주소 해시 문자열
+// 출력값: { view, id } 또는 null(해시가 없거나 알 수 없을 때)
+// 기능: 해시가 가리키는 화면과 일정·그룹 id를 읽는다. 복원할 수 없는 화면 이름은 무시한다.
+function parseViewHash(hash) {
+  const match = /^#([a-z-]+)(?:\/(\d+))?$/u.exec(hash ?? "");
+  if (!match) return null;
+  const [, name, rawId] = match;
+  if (name === "event" || name === "group") return rawId ? { view: name === "event" ? "eventDetail" : "groupDetail", id: Number(rawId) } : null;
+  const view = Object.keys(restorableViewHashes).find((key) => restorableViewHashes[key] === name);
+  return view && !rawId ? { view, id: null } : null;
+}
+
+// 입력값: 일정 화면 id
+// 출력값: 불러온 일정 객체 또는 null
+// 기능: 목록에 없는 일정이면 서버에서 단건·기간 조회로 찾아 상세 화면에 쓸 수 있게 한다.
+async function findEventForHash(id) {
+  let item = state.events.find((entry) => entry.id === id);
+  if (item) return item;
+  let dateKey = "";
+  if (id >= 100000000) {
+    const digits = String(id % 100000000).padStart(8, "0");
+    dateKey = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+  } else {
+    try {
+      dateKey = serverMappers.toKstParts((await api.getEvent(id)).startsAt).date;
+    } catch (error) {
+      if (error?.code === "UNAUTHORIZED") throw error;
+      return null;
+    }
+  }
+  await loadEvents(dateKey);
+  item = state.events.find((entry) => entry.id === id);
+  return item ?? null;
+}
+
+// 입력값: parseViewHash 결과
+// 출력값: 없음
+// 기능: 해시가 가리키는 화면으로 이동한다. 일정·그룹이 없으면 홈(그룹은 목록)으로 간다.
+async function openHashTarget(target) {
+  if (!target.id) state.currentView = target.view;
+  state.addMenuOpen = false;
+  state.eventDeleteOpen = false;
+  state.classEditorOpen = false;
+  state.groupLeaveOpen = false;
+  state.groupShareOpen = false;
+  if (target.view === "eventDetail") {
+    const item = await findEventForHash(target.id);
+    if (!item) {
+      state.currentView = "home";
+      return;
+    }
+    const [year, month, day] = item.date.split("-").map(Number);
+    state.selectedEventId = item.id;
+    state.eventDetailReturnView = "calendar";
+    state.calendarYear = year;
+    state.calendarMonth = month;
+    state.calendarSelectedDay = day;
+    state.currentView = "eventDetail";
+  } else if (target.view === "groupDetail") {
+    const exists = state.groups.some((group) => group.id === target.id);
+    if (exists) state.selectedGroupId = target.id;
+    state.currentView = exists ? "groupDetail" : "groups";
+  } else {
+    state.currentView = target.view;
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 로그인한 뒤 화면이 바뀌면 주소 해시를 맞춘다. 처음이거나 해시가 비어 있으면 기록을 덮어쓰고, 이후에는 뒤로 가기가 되도록 기록을 쌓는다.
+function syncViewHash() {
+  if (!api || !state.hashReady || state.booting || !state.profile.id || !window.location || !window.history) return;
+  const hash = getViewHash();
+  if (window.location.hash === hash) return;
+  if (parseViewHash(window.location.hash)) window.history.pushState(null, "", hash);
+  else window.history.replaceState(null, "", hash);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 뒤로 가기나 주소 직접 수정으로 해시가 바뀌면 그 화면으로 이동한다. 알 수 없는 해시는 홈으로 간다.
+function handleHashChange() {
+  if (!api || !state.hashReady || state.booting || !state.profile.id) return;
+  if (window.location.hash === getViewHash()) return;
+  const target = parseViewHash(window.location.hash) ?? { view: "home", id: null };
+  if (!target.id) {
+    void openHashTarget(target).then(renderApp);
+    return;
+  }
+  state.hashReady = false;
+  void runServerTask(() => openHashTarget(target), {
+    onError: () => {
+      state.currentView = "home";
+      return true;
+    },
+  }).finally(() => {
+    state.hashReady = true;
+    renderApp();
+  });
 }
 
 // 입력값: 없음
@@ -2565,6 +2696,8 @@ async function signupWithServer() {
 // 기능: 서버에 로그아웃을 알리고 화면의 개인 데이터를 모두 비운다.
 async function logoutFromServer() {
   await api.logout();
+  state.hashReady = false;
+  window.history?.replaceState(null, "", `${window.location?.pathname ?? ""}${window.location?.search ?? ""}`);
   resetServerData();
   state.currentView = "login";
   state.login = { username: "", password: "" };
@@ -3115,6 +3248,7 @@ function renderApp() {
     groupDetail: renderGroupDetail,
   };
   persistTemporaryData();
+  syncViewHash();
   const screenHtml = state.booting ? renderBooting() : (views[state.currentView] ?? renderHome)();
   app.innerHTML = screenHtml + (api ? renderDataStatus() : "") + (state.toast ? `<div class="toast" role="status">${escapeAttribute(state.toast)}</div>` : "");
   if (scrollTop !== undefined) app.querySelector(scrollSelector).scrollTop = scrollTop;
@@ -4009,6 +4143,7 @@ app.addEventListener("drop", handleDrop);
 app.addEventListener("submit", handleSubmit);
 app.addEventListener("click", handleClick);
 if (api) {
+  window.addEventListener?.("hashchange", handleHashChange);
   resetServerData();
   void bootstrapSession();
 } else {

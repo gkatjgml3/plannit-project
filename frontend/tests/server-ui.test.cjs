@@ -10,12 +10,21 @@ const apiSource = fs.readFileSync(path.join(__dirname, "../js/api.js"), "utf8");
 // 입력값: 경로별 응답 함수 목록 { "GET /api/events": (body, url) => ({status, body}) }, 저장된 리프레시 토큰
 // 출력값: 서버 연동 모드로 불러온 앱, 요청 기록과 조작 도구
 // 기능: api.js를 함께 불러오고 window.fetch를 가짜 서버로 바꿔 서버 연동 화면 흐름을 검사한다.
-function createServerApp(routes = {}, { refreshToken = "" } = {}) {
+function createServerApp(routes = {}, { refreshToken = "", hash = "" } = {}) {
   const root = { innerHTML: "", addEventListener() {} };
   const calls = [];
   const storage = new Map(refreshToken ? [["planit.refreshToken", refreshToken]] : []);
+  const listeners = {};
+  const location = { hash, pathname: "/frontend/index.html", search: "" };
+  const historyLog = [];
   const window = {
     PLANIT_API_BASE: "http://fake",
+    location,
+    history: {
+      pushState: (_state, _title, url) => { location.hash = url; historyLog.push(["push", url]); },
+      replaceState: (_state, _title, url) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; historyLog.push(["replace", url]); },
+    },
+    addEventListener: (name, handler) => { listeners[name] = handler; },
     sessionStorage: { getItem: () => null, setItem() { throw new Error("서버 연동 모드는 sessionStorage에 저장하지 않아야 해요"); } },
     localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) },
     setTimeout: (handler, milliseconds = 0) => setTimeout(handler, Math.min(milliseconds, 3)),
@@ -36,7 +45,9 @@ function createServerApp(routes = {}, { refreshToken = "" } = {}) {
   vm.runInContext(apiSource, context);
   vm.runInContext(appSource, context);
   return {
-    root, calls, storage, window,
+    root, calls, storage, window, location, historyLog,
+    // 입력값: 이동할 해시 / 출력값: 없음 / 기능: 주소창이나 뒤로 가기로 해시가 바뀐 것처럼 흉내 낸다.
+    changeHash: (nextHash) => { location.hash = nextHash; listeners.hashchange?.({}); },
     evaluate: (code) => vm.runInContext(code, context),
     flush: async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve)); },
     click: (action, data = {}) => {
@@ -143,8 +154,8 @@ const rawEvent = (overrides = {}) => ({
 // 입력값: 경로 응답 덮어쓰기
 // 출력값: 로그인을 마치고 홈이 열린 서버 연동 앱
 // 기능: 일정 관련 테스트에서 반복되는 로그인과 첫 데이터 불러오기를 처리한다.
-async function createLoggedInApp(overrides = {}) {
-  const app = createServerApp({ ...loginRoutes, ...overrides });
+async function createLoggedInApp(overrides = {}, options = {}) {
+  const app = createServerApp({ ...loginRoutes, ...overrides }, options);
   app.evaluate('state.login.username = "demo"; state.login.password = "x"; state.selectedDate = "2026-12-18";');
   app.submit("login");
   await app.flush();
@@ -634,4 +645,104 @@ test("시간표 사진: 분석 취소 뒤 도착한 응답은 버리고, OCR(jsd
   assert.equal(app.evaluate("state.timetableImport.stage"), "preview");
   assert.equal(app.evaluate("state.timetableImport.candidates.length"), 0);
   assert.equal(app.calls.some(({ url }) => /jsdelivr|tesseract/iu.test(url)), false);
+});
+
+// 입력값: 서버 경로 덮어쓰기, 시작 해시
+// 출력값: 해당 해시로 열려 있는 상태에서 로그인까지 마친 앱
+// 기능: 새로고침 뒤 로그인 복원 상황을 흉내 낸다.
+async function createRestoredApp(overrides = {}, hash = "") {
+  return createLoggedInApp(overrides, { hash });
+}
+
+test("새로고침 복원: 화면을 옮기면 주소 해시가 따라 바뀐다(처음 한 번은 기록을 덮어쓰고 이후는 쌓는다)", async () => {
+  const app = await createRestoredApp();
+  assert.equal(app.location.hash, "#home");
+  assert.equal(app.historyLog[0][0], "replace");
+  app.click("navigate", { view: "calendar" });
+  assert.equal(app.location.hash, "#calendar");
+  app.click("navigate", { view: "my" });
+  assert.equal(app.location.hash, "#my");
+  assert.equal(app.historyLog.at(-1)[0], "push");
+});
+
+test("새로고침 복원: 해시가 있는 채로 로그인하면 그 화면으로 가고, 잘못된 해시는 홈으로 간다", async () => {
+  for (const [hash, view] of [["#calendar", "calendar"], ["#timetable", "timetable"], ["#my", "my"], ["#notifications", "notifications"], ["#nonsense", "home"], ["#event/abc", "home"], ["", "home"]]) {
+    const app = await createRestoredApp({}, hash);
+    assert.equal(app.evaluate("state.currentView"), view, hash);
+  }
+});
+
+test("새로고침 복원: 로그인 전에는 해시를 지우지 않고, 로그아웃하면 해시를 지운다", async () => {
+  const app = createServerApp({ ...loginRoutes, "POST /api/auth/logout": () => ({ status: 204 }) }, { hash: "#calendar" });
+  assert.equal(app.location.hash, "#calendar");
+  app.evaluate('state.login.username = "demo"; state.login.password = "x"; renderApp();');
+  assert.equal(app.location.hash, "#calendar");
+  app.submit("login");
+  await app.flush();
+  assert.equal(app.evaluate("state.currentView"), "calendar");
+  assert.equal(app.location.hash, "#calendar");
+  app.click("logout");
+  await app.flush();
+  assert.equal(app.evaluate("state.currentView"), "login");
+  assert.equal(app.location.hash, "");
+});
+
+test("새로고침 복원: 일정 상세는 해시에 일정 id를 넣고, 새로고침하면 서버에서 다시 불러와 그 상세를 연다", async () => {
+  const event = rawEvent({ id: 5, title: "동아리 회의" });
+  const routes = { "GET /api/events": () => ({ body: [event] }), "GET /api/events/5": () => ({ body: event }) };
+  const app = await createRestoredApp(routes);
+  app.click("open-event", { eventId: "5" });
+  assert.equal(app.location.hash, "#event/5");
+  const reloaded = await createRestoredApp({ ...routes, "GET /api/events": () => ({ body: [event] }) }, "#event/5");
+  assert.equal(reloaded.evaluate("state.currentView"), "eventDetail");
+  assert.equal(reloaded.evaluate("state.selectedEventId"), 5);
+  assert.match(reloaded.root.innerHTML, /동아리 회의/u);
+});
+
+test("새로고침 복원: 조회 기간 밖 일정도 단건 조회로 찾아 열고, 없는 일정은 홈으로 간다", async () => {
+  const far = rawEvent({ id: 9, title: "먼 일정", startsAt: "2027-06-10T00:00:00Z", endsAt: "2027-06-10T01:00:00Z" });
+  const app = await createRestoredApp({
+    "GET /api/events": (_body, url) => ({ body: url.includes("from=2027-05") ? [far] : [] }),
+    "GET /api/events/9": () => ({ body: far }),
+  }, "#event/9");
+  assert.equal(app.evaluate("state.currentView"), "eventDetail");
+  assert.match(app.root.innerHTML, /먼 일정/u);
+  const missing = await createRestoredApp({ "GET /api/events/77": () => ({ status: 404, body: { code: "EVENT_NOT_FOUND", message: "x" } }) }, "#event/77");
+  assert.equal(missing.evaluate("state.currentView"), "home");
+  assert.equal(missing.location.hash, "#home");
+});
+
+test("새로고침 복원: 그룹 상세도 복원하고, 없는 그룹은 그룹 목록으로 간다", async () => {
+  const routes = {
+    "GET /api/teams": () => ({ body: [{ id: 2, name: "프로젝트팀", description: "", color: "blue", inviteCode: "PLN-AAAA1111", myRole: "OWNER" }] }),
+    "GET /api/teams/2/members": () => ({ body: [{ userId: 2, name: "김데모", role: "OWNER" }] }),
+  };
+  const app = await createRestoredApp(routes, "#group/2");
+  assert.equal(app.evaluate("state.currentView"), "groupDetail");
+  assert.match(app.root.innerHTML, /프로젝트팀/u);
+  const missing = await createRestoredApp(routes, "#group/99");
+  assert.equal(missing.evaluate("state.currentView"), "groups");
+});
+
+test("새로고침 복원: 작성 중인 폼·사진 분석·촬영 화면은 복원하지 않고 해시가 부모 화면을 가리킨다", async () => {
+  const app = await createRestoredApp();
+  for (const [view, hash] of [["eventForm", "#calendar"], ["upload", "#home"], ["camera", "#home"], ["cameraReview", "#home"], ["extractionResults", "#home"], ["profileEdit", "#my"], ["groupCreate", "#groups"], ["groupJoin", "#groups"], ["timetableSettings", "#timetable"], ["timetableImport", "#timetable"]]) {
+    app.evaluate(`state.currentView = "${view}"; state.timetableImport = state.timetableImport ?? { returnView: "timetable", stage: "choose", candidates: [], previewUrl: "" }; renderApp();`);
+    assert.equal(app.location.hash, hash, view);
+  }
+  for (const hash of ["#eventForm", "#upload", "#camera", "#timetableImport", "#profileEdit", "#groupCreate"]) {
+    const restored = await createRestoredApp({}, hash);
+    assert.equal(restored.evaluate("state.currentView"), "home", hash);
+  }
+});
+
+test("새로고침 복원: 뒤로 가기로 해시가 바뀌면 그 화면으로 돌아간다", async () => {
+  const app = await createRestoredApp();
+  app.click("navigate", { view: "calendar" });
+  app.click("navigate", { view: "my" });
+  app.changeHash("#calendar");
+  await app.flush();
+  assert.equal(app.evaluate("state.currentView"), "calendar");
+  assert.equal(app.location.hash, "#calendar");
+  assert.equal(app.historyLog.filter(([kind]) => kind === "push").length, 2);
 });
