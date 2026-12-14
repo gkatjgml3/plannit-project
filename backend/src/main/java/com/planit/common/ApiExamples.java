@@ -36,8 +36,10 @@ public final class ApiExamples {
 	// ---------- 시간표 ----------
 	public static final String TIMETABLE_REQUEST = """
 			{"classes": [{"day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "color": "violet"},
-			             {"day": "TUE", "period": 1, "title": "일본어", "teacher": "김선생", "room": "2-3", "color": "blue"}],
-			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}, {"period": 2, "start": "09:20", "end": "10:10"}],
+			             {"day": "TUE", "period": 1, "title": "일본어", "teacher": "김선생", "room": "2-3", "color": "blue"},
+			             {"day": "MON", "period": 8, "title": "코딩 동아리", "fixedTime": {"start": "16:30", "end": "17:30"}}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10", "label": "1교시"}, {"period": 2, "start": "09:20", "end": "10:10"},
+			                 {"period": 8, "start": "16:10", "end": "17:00", "label": "방과후", "isAfterSchool": true}],
 			 "lunchTime": {"start": "12:10", "end": "13:00"},
 			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
 			                  "cleaning": {"label": "청소", "start": "15:50", "end": "16:00", "note": "14:50~15:00"},

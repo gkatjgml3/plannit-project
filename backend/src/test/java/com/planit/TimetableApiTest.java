@@ -165,6 +165,72 @@ class TimetableApiTest extends ApiTestSupport {
 	}
 
 	@Test
+	void afterSchoolPeriodKeepsLabelFlagAndFixedTime() throws Exception {
+		TestUser user = signupAndLogin("ttafter");
+		save(user, """
+				{"classes":[
+				  {"day":"MON","period":8,"title":"코딩 동아리","fixedTime":{"start":"16:30","end":"17:30"}},
+				  {"day":"MON","period":8,"title":"영어 회화"},
+				  {"day":"MON","period":1,"title":"국어"}],
+				 "periodTimes":[{"period":1,"start":"08:20","end":"09:10","label":"1교시"},
+				                {"period":8,"start":"16:10","end":"17:00","label":"방과후","isAfterSchool":true}]}
+				""").andExpect(status().isOk());
+		mvc.perform(get("/api/timetable").header("Authorization", user.bearer()))
+				.andExpect(jsonPath("$.classes", hasSize(3)))
+				.andExpect(jsonPath("$.classes[0].period").value(1))
+				.andExpect(jsonPath("$.classes[0].fixedTime").value(nullValue()))
+				.andExpect(jsonPath("$.classes[1].title").value("코딩 동아리"))
+				.andExpect(jsonPath("$.classes[1].fixedTime.start").value("16:30"))
+				.andExpect(jsonPath("$.classes[1].fixedTime.end").value("17:30"))
+				.andExpect(jsonPath("$.classes[2].title").value("영어 회화"))
+				.andExpect(jsonPath("$.periodTimes[0].label").value("1교시"))
+				.andExpect(jsonPath("$.periodTimes[0].isAfterSchool").value(false))
+				.andExpect(jsonPath("$.periodTimes[1].label").value("방과후"))
+				.andExpect(jsonPath("$.periodTimes[1].isAfterSchool").value(true));
+	}
+
+	@Test
+	void sameSubjectTwiceInAfterSchoolIsStillDuplicate() throws Exception {
+		TestUser user = signupAndLogin("ttafterdup");
+		save(user, timetable("{\"day\":\"MON\",\"period\":8,\"title\":\"코딩\"},{\"day\":\"MON\",\"period\":8,\"title\":\" 코딩 \"}", ""))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TIMETABLE_DUPLICATE_CLASS"));
+		// 방과후로 표시한 다른 교시도 같은 규칙을 쓴다.
+		save(user, timetable("{\"day\":\"TUE\",\"period\":9,\"title\":\"가\"},{\"day\":\"TUE\",\"period\":9,\"title\":\"나\"}",
+				"{\"period\":9,\"start\":\"17:10\",\"end\":\"18:00\",\"isAfterSchool\":true}")).andExpect(status().isOk());
+		// 일반 교시에 과목이 둘이면 여전히 오류
+		save(user, timetable("{\"day\":\"TUE\",\"period\":3,\"title\":\"가\"},{\"day\":\"TUE\",\"period\":3,\"title\":\"나\"}", ""))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void fixedTimeMustBeValid() throws Exception {
+		TestUser user = signupAndLogin("ttfixed");
+		save(user, timetable("{\"day\":\"MON\",\"period\":8,\"title\":\"가\",\"fixedTime\":{\"start\":\"17:30\",\"end\":\"16:30\"}}", ""))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TIME_RANGE"));
+		save(user, timetable("{\"day\":\"MON\",\"period\":8,\"title\":\"가\",\"fixedTime\":{\"start\":\"16:30\",\"end\":\"16:30\"}}", ""))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TIME_RANGE"));
+		save(user, timetable("{\"day\":\"MON\",\"period\":8,\"title\":\"가\",\"fixedTime\":{\"start\":\"4pm\",\"end\":\"17:30\"}}", ""))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TIME"));
+		save(user, timetable("{\"day\":\"MON\",\"period\":8,\"title\":\"가\",\"fixedTime\":{\"start\":\"16:30\"}}", ""))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
+	@Test
+	void timetableSavedBeforeLabelsExistStillLoads() throws Exception {
+		TestUser user = signupAndLogin("ttlegacy");
+		jdbc.update("insert into timetables (user_id, content, updated_at) values (?, ?, now())", user.id(),
+				"{\"classes\":[{\"id\":1,\"day\":\"MON\",\"period\":1,\"title\":\"국어\",\"teacher\":\"\",\"room\":\"\",\"color\":\"violet\"}],"
+						+ "\"periodTimes\":[{\"period\":1,\"start\":\"08:20\",\"end\":\"09:10\"}],\"lunchTime\":null,"
+						+ "\"routineTimes\":{\"morning\":null,\"cleaning\":null,\"homeroom\":null},\"updatedAt\":null}");
+		mvc.perform(get("/api/timetable").header("Authorization", user.bearer()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.classes[0].title").value("국어"))
+				.andExpect(jsonPath("$.classes[0].fixedTime").value(nullValue()))
+				.andExpect(jsonPath("$.periodTimes[0].label").value(""))
+				.andExpect(jsonPath("$.periodTimes[0].isAfterSchool").value(false));
+	}
+
+	@Test
 	void timetableRequiresLogin() throws Exception {
 		mvc.perform(get("/api/timetable")).andExpect(status().isUnauthorized());
 		mvc.perform(put("/api/timetable").contentType(MediaType.APPLICATION_JSON).content("{}"))

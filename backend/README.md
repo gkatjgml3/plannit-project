@@ -174,6 +174,8 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 
 - 사용자마다 시간표 하나를 저장합니다(`timetables`, 검증한 내용을 JSON으로 저장). `GET /api/timetable`은 저장된 것이 없으면 `classes: []`, `periodTimes: []`, `lunchTime: null`, `routineTimes`의 각 항목 `null`, `updatedAt: null`인 빈 시간표를 `200`으로 돌려줍니다. `PUT /api/timetable`은 통째로 교체하며 빠진 항목은 비어 있는 것으로 저장합니다.
 - 모양은 프론트의 `state.timetable`·`periodTimes`·`lunchTime`·`routineTimes`와 같고(`classes`가 `timetable`), 요일만 `MON`~`FRI` 코드입니다(프론트 월·화·수·목·금 ↔ MON~FRI).
+- **새 프론트 구조**: `periodTimes`의 각 항목은 `{period, start, end, label, isAfterSchool}`(방과후는 `{period: 8, label: "방과후", isAfterSchool: true}`), 수업은 선택 필드 `fixedTime: {start, end}`(방과후 고정 시간)을 가질 수 있고 없으면 `null`입니다. `label`을 비우면 `""`, `isAfterSchool`을 빼면 `false`로 저장됩니다. 라벨 기능 이전에 저장된 시간표도 같은 모양으로 돌려줍니다. `fixedTime`은 `HH:mm` 형식이며 시작이 종료보다 빨라야 합니다(`400 INVALID_TIME_RANGE`). 수업 색상(`color`)은 선택이라 새 프론트처럼 빼도 됩니다(기본 `violet`).
+- **방과후 중복 규칙**: `isAfterSchool` 교시(없어도 8교시는 방과후로 봄)에는 같은 요일에 **과목명이 다른** 수업을 여러 개 둘 수 있습니다(공백·대소문자 무시하고 같은 과목명이면 `TIMETABLE_DUPLICATE_CLASS`). 수업은 최대 100개입니다.
 - 수업: `day`, `period`(1~10), `title`(필수, 최대 50자), `teacher`·`room`(최대 50자), `color`(팀 색상과 같은 6가지, 기본 `violet`). 서버가 요일·교시 순으로 정렬해 `id`를 1부터 다시 매깁니다(요청의 `id`는 무시).
 - 시각은 `HH:mm`이고 틀리면 `400 INVALID_TIME`. 검증: 같은 요일·교시에 수업이 둘이면 `400 TIMETABLE_DUPLICATE_CLASS`, 시작이 종료보다 늦거나 같으면(교시·점심·조회/청소/종례) `400 INVALID_TIME_RANGE`, 교시 시간이 겹치면 `400 TIMETABLE_PERIOD_OVERLAP`(끝과 시작이 맞닿는 것은 허용), 같은 교시 시간이 둘이면 `400 TIMETABLE_DUPLICATE_PERIOD`, 그 밖에 `INVALID_DAY`·`INVALID_PERIOD`·`INVALID_COLOR`.
 - `routineTimes`는 `morning`·`cleaning`·`homeroom` 각각 `{label, start, end, note}`이며 `end`는 비워도 됩니다(`""`). `label`을 비우면 조회·청소·종례로 채웁니다. 점심·루틴이 교시와 겹치는지는 검사하지 않습니다.

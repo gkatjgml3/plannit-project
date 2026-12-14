@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 
 import com.planit.common.ApiException;
 import com.planit.timetable.TimetableDtos.ClassItem;
+import com.planit.timetable.TimetableDtos.FixedTime;
 import com.planit.timetable.TimetableDtos.LunchTime;
 import com.planit.timetable.TimetableDtos.PeriodTime;
 import com.planit.timetable.TimetableDtos.RoutineTime;
@@ -31,6 +32,8 @@ public class TimetableService {
 	private static final Set<String> COLORS = Set.of("violet", "blue", "green", "orange", "pink", "yellow");
 	private static final Pattern TIME = Pattern.compile("([01]\\d|2[0-3]):[0-5]\\d");
 	private static final int MAX_PERIOD = 10;
+	/** 프론트가 쓰는 기본 방과후 교시 번호. */
+	private static final int DEFAULT_AFTER_SCHOOL_PERIOD = 8;
 
 	private final TimetableRepository timetables;
 
@@ -62,7 +65,12 @@ public class TimetableService {
 	}
 
 	private TimetableResponse toResponse(Timetable timetable) {
-		return withUpdatedAt(MAPPER.readValue(timetable.getContent(), TimetableResponse.class), timetable);
+		TimetableResponse stored = MAPPER.readValue(timetable.getContent(), TimetableResponse.class);
+		// 라벨·방과후 구분이 생기기 전에 저장된 시간표도 같은 모양으로 돌려준다.
+		List<PeriodTime> periods = stored.periodTimes().stream().map(p -> new PeriodTime(p.period(), p.start(), p.end(),
+				blankToEmpty(p.label()), Boolean.TRUE.equals(p.isAfterSchool()))).toList();
+		return withUpdatedAt(new TimetableResponse(stored.classes(), periods, stored.lunchTime(), stored.routineTimes(),
+				null), timetable);
 	}
 
 	private static TimetableResponse withUpdatedAt(TimetableResponse response, Timetable timetable) {
@@ -76,6 +84,11 @@ public class TimetableService {
 
 	/** 입력값: 요청 / 출력값: 다듬은 시간표(요일 대문자, 공백 제거, 수업 id 1부터 다시 매김, 교시 순서 정렬). */
 	private static TimetableResponse validate(TimetableRequest request) {
+		List<PeriodTime> requestedPeriods = request.periodTimes() == null ? List.of() : request.periodTimes();
+		// 방과후 교시: 요청에서 isAfterSchool로 표시한 교시와, 프론트 기본 방과후 교시(8교시)
+		Set<Integer> afterSchoolPeriods = new HashSet<>(Set.of(DEFAULT_AFTER_SCHOOL_PERIOD));
+		requestedPeriods.stream().filter(p -> Boolean.TRUE.equals(p.isAfterSchool())).forEach(p -> afterSchoolPeriods.add(p.period()));
+
 		List<ClassItem> classes = new ArrayList<>();
 		Set<String> slots = new HashSet<>();
 		for (ClassItem item : request.classes() == null ? List.<ClassItem>of() : request.classes()) {
@@ -89,21 +102,32 @@ public class TimetableService {
 			if (item.title().isBlank()) {
 				throw ApiException.badRequest("VALIDATION_FAILED", "title: 공백일 수 없습니다");
 			}
-			if (!slots.add(day + item.period())) {
+			String title = item.title().trim();
+			// 방과후 교시는 같은 요일에 과목명이 다른 수업을 여러 개 둘 수 있다(같은 과목명이면 중복).
+			String slotKey = afterSchoolPeriods.contains(item.period())
+					? day + item.period() + ":" + title.replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
+					: day + item.period();
+			if (!slots.add(slotKey)) {
 				throw ApiException.badRequest("TIMETABLE_DUPLICATE_CLASS", day + "요일 " + item.period() + "교시에 수업이 둘 이상입니다.");
 			}
-			classes.add(new ClassItem(null, day, item.period(), item.title().trim(), blankToEmpty(item.teacher()),
-					blankToEmpty(item.room()), parseColor(item.color())));
+			FixedTime fixedTime = null;
+			if (item.fixedTime() != null) {
+				requireRange(parseTime(item.fixedTime().start()), parseTime(item.fixedTime().end()), title + " 수업의 고정 시간");
+				fixedTime = new FixedTime(item.fixedTime().start().trim(), item.fixedTime().end().trim());
+			}
+			classes.add(new ClassItem(null, day, item.period(), title, blankToEmpty(item.teacher()),
+					blankToEmpty(item.room()), parseColor(item.color()), fixedTime));
 		}
 		classes.sort(Comparator.comparing((ClassItem c) -> DAYS.indexOf(c.day())).thenComparing(ClassItem::period));
 		for (int i = 0; i < classes.size(); i++) {
 			ClassItem c = classes.get(i);
-			classes.set(i, new ClassItem((long) i + 1, c.day(), c.period(), c.title(), c.teacher(), c.room(), c.color()));
+			classes.set(i, new ClassItem((long) i + 1, c.day(), c.period(), c.title(), c.teacher(), c.room(), c.color(),
+					c.fixedTime()));
 		}
 
 		List<PeriodTime> periods = new ArrayList<>();
 		Set<Integer> periodNumbers = new HashSet<>();
-		for (PeriodTime p : request.periodTimes() == null ? List.<PeriodTime>of() : request.periodTimes()) {
+		for (PeriodTime p : requestedPeriods) {
 			if (p.period() < 1 || p.period() > MAX_PERIOD) {
 				throw ApiException.badRequest("INVALID_PERIOD", "교시는 1~" + MAX_PERIOD + "이어야 합니다.");
 			}
@@ -111,7 +135,8 @@ public class TimetableService {
 				throw ApiException.badRequest("TIMETABLE_DUPLICATE_PERIOD", p.period() + "교시 시간이 둘 이상입니다.");
 			}
 			requireRange(parseTime(p.start()), parseTime(p.end()), p.period() + "교시");
-			periods.add(new PeriodTime(p.period(), p.start().trim(), p.end().trim()));
+			periods.add(new PeriodTime(p.period(), p.start().trim(), p.end().trim(), blankToEmpty(p.label()),
+					Boolean.TRUE.equals(p.isAfterSchool())));
 		}
 		periods.sort(Comparator.comparing(PeriodTime::period));
 		List<PeriodTime> byStart = periods.stream().sorted(Comparator.comparing(p -> LocalTime.parse(p.start()))).toList();
