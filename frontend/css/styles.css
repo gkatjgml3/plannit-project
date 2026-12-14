@@ -6210,3 +6210,68 @@ textarea {
   transform: translateX(-50%);
   white-space: nowrap;
 }
+
+/* 눌림 범위 확장: 보이는 크기는 그대로 두고 ::after로 44px 이상의 터치 영역을 만든다. */
+.calendar-scroll [data-action="toggle-search"],
+.calendar-scroll [data-action="new-event"],
+.calendar-scroll [data-action="change-month"],
+.schedule-filters button,
+.calendar-legend button,
+.term-main,
+.term-detail,
+.group-section-heading button,
+.invite-code-card button,
+.notifications-scroll header button:last-child {
+  position: relative;
+}
+
+.calendar-scroll [data-action="change-month"]::after {
+  position: absolute;
+  inset: -5px;
+  content: "";
+}
+
+/* 검색·추가 버튼은 간격이 4px뿐이라 서로 가운데에서 맞닿게 안쪽만 덜 넓힌다. */
+.calendar-scroll [data-action="toggle-search"]::after {
+  position: absolute;
+  inset: -5px -2px -5px -5px;
+  content: "";
+}
+
+.calendar-scroll [data-action="new-event"]::after {
+  position: absolute;
+  inset: -5px -5px -5px -2px;
+  content: "";
+}
+
+.term-detail::after {
+  position: absolute;
+  inset: -11px;
+  content: "";
+}
+
+.schedule-filters button::after {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+.calendar-legend button::after {
+  position: absolute;
+  inset: -9px -4px;
+  content: "";
+}
+
+.term-main::after {
+  position: absolute;
+  inset: -11px 0;
+  content: "";
+}
+
+.group-section-heading button::after,
+.invite-code-card button::after,
+.notifications-scroll header button:last-child::after {
+  position: absolute;
+  inset: -15px 0;
+  content: "";
+}
