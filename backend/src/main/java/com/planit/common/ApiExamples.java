@@ -25,6 +25,28 @@ public final class ApiExamples {
 	public static final String REFRESH_REQUEST = """
 			{"refreshToken": "q3k9...43자 임의 문자열"}""";
 
+	// ---------- 시간표 ----------
+	public static final String TIMETABLE_REQUEST = """
+			{"classes": [{"day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "color": "violet"},
+			             {"day": "TUE", "period": 1, "title": "일본어", "teacher": "김선생", "room": "2-3", "color": "blue"}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}, {"period": 2, "start": "09:20", "end": "10:10"}],
+			 "lunchTime": {"start": "12:10", "end": "13:00"},
+			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+			                  "cleaning": {"label": "청소", "start": "15:50", "end": "16:00", "note": "14:50~15:00"},
+			                  "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}}}""";
+	public static final String TIMETABLE = """
+			{"classes": [{"id": 1, "day": "MON", "period": 1, "title": "학급자치", "teacher": "", "room": "", "color": "violet"},
+			             {"id": 2, "day": "TUE", "period": 1, "title": "일본어", "teacher": "김선생", "room": "2-3", "color": "blue"}],
+			 "periodTimes": [{"period": 1, "start": "08:20", "end": "09:10"}, {"period": 2, "start": "09:20", "end": "10:10"}],
+			 "lunchTime": {"start": "12:10", "end": "13:00"},
+			 "routineTimes": {"morning": {"label": "조회", "start": "08:05", "end": "08:20", "note": ""},
+			                  "cleaning": {"label": "청소", "start": "15:50", "end": "16:00", "note": "14:50~15:00"},
+			                  "homeroom": {"label": "종례", "start": "16:00", "end": "", "note": "15:00~"}},
+			 "updatedAt": "2026-12-14T12:00:00Z"}""";
+	public static final String TIMETABLE_EMPTY = """
+			{"classes": [], "periodTimes": [], "lunchTime": null,
+			 "routineTimes": {"morning": null, "cleaning": null, "homeroom": null}, "updatedAt": null}""";
+
 	// ---------- 일정 ----------
 	public static final String EVENT_REQUEST = """
 			{"title": "수학 학원", "startsAt": "2026-11-02T09:00:00+09:00", "endsAt": "2026-11-02T10:00:00+09:00",

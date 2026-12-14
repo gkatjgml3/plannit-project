@@ -92,6 +92,8 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | GET | `/api/teams/{teamId}/members` | 팀원 목록 |
 | DELETE | `/api/teams/{teamId}/members/{userId}` | 본인 탈퇴 또는 팀장이 내보내기 |
 | POST | `/api/teams/{teamId}/events` | 팀 일정 생성 |
+| GET | `/api/timetable` | 내 시간표 (저장된 것이 없으면 빈 시간표) |
+| PUT | `/api/timetable` | 시간표 전체 교체 |
 | POST | `/api/analyses` | 이미지 분석 요청 → 202 (multipart: `image`, 선택 `teamId`, 선택 `timezone`) |
 | GET | `/api/analyses/{id}` | 분석 상태와 일정 후보 조회 |
 | PUT | `/api/analyses/{id}/candidates/{candidateId}` | 후보 수정 |
@@ -160,6 +162,14 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 - **일정을 만든 사람만** 조회·변경할 수 있고(다른 사람은 `403 NOT_EVENT_EDITOR`), **내가 속한 그룹에만** 공유할 수 있습니다(하나라도 아니면 `403 NOT_TEAM_MEMBER`이고 아무것도 바뀌지 않음). 팀 일정은 공유할 수 없습니다(`400 TEAM_EVENT_NOT_SHAREABLE`).
 - 공유받은 그룹의 팀원에게는 `GET /api/events` 결과에 그 일정이 **읽기 전용**으로 나옵니다. 응답의 `sharedToMe`가 `true`이고, `sharedTeamIds`에는 일정을 만든 사람에게는 공유 중인 그룹 전체, 공유받은 사람에게는 **내가 속한** 그룹만 들어 있습니다(다른 그룹은 알려 주지 않음). 공유받은 사람이 수정·삭제하면 `403 NOT_EVENT_EDITOR`이고, 한 건 조회(`GET /api/events/{id}`)와 나에게만 적용되는 설정(숨김·알림·메모)은 쓸 수 있습니다.
 - 그룹을 떠나면 그 그룹에 공유된 일정이 보이지 않습니다. 떠난 사람이 **만든** 일정의 그 그룹 공유는 지워지고, 다시 들어와도 자동으로 되살아나지 않습니다. 일정을 지우면 공유받은 사람의 캘린더에서도 사라집니다.
+
+### 시간표
+
+- 사용자마다 시간표 하나를 저장합니다(`timetables`, 검증한 내용을 JSON으로 저장). `GET /api/timetable`은 저장된 것이 없으면 `classes: []`, `periodTimes: []`, `lunchTime: null`, `routineTimes`의 각 항목 `null`, `updatedAt: null`인 빈 시간표를 `200`으로 돌려줍니다. `PUT /api/timetable`은 통째로 교체하며 빠진 항목은 비어 있는 것으로 저장합니다.
+- 모양은 프론트의 `state.timetable`·`periodTimes`·`lunchTime`·`routineTimes`와 같고(`classes`가 `timetable`), 요일만 `MON`~`FRI` 코드입니다(프론트 월·화·수·목·금 ↔ MON~FRI).
+- 수업: `day`, `period`(1~10), `title`(필수, 최대 50자), `teacher`·`room`(최대 50자), `color`(팀 색상과 같은 6가지, 기본 `violet`). 서버가 요일·교시 순으로 정렬해 `id`를 1부터 다시 매깁니다(요청의 `id`는 무시).
+- 시각은 `HH:mm`이고 틀리면 `400 INVALID_TIME`. 검증: 같은 요일·교시에 수업이 둘이면 `400 TIMETABLE_DUPLICATE_CLASS`, 시작이 종료보다 늦거나 같으면(교시·점심·조회/청소/종례) `400 INVALID_TIME_RANGE`, 교시 시간이 겹치면 `400 TIMETABLE_PERIOD_OVERLAP`(끝과 시작이 맞닿는 것은 허용), 같은 교시 시간이 둘이면 `400 TIMETABLE_DUPLICATE_PERIOD`, 그 밖에 `INVALID_DAY`·`INVALID_PERIOD`·`INVALID_COLOR`.
+- `routineTimes`는 `morning`·`cleaning`·`homeroom` 각각 `{label, start, end, note}`이며 `end`는 비워도 됩니다(`""`). `label`을 비우면 조회·청소·종례로 채웁니다. 점심·루틴이 교시와 겹치는지는 검사하지 않습니다.
 
 ### 알림
 
@@ -248,8 +258,9 @@ AI 제공 업체는 아직 정하지 않았습니다(`[미정]`). 분석은 교�
 | V9 | `V9__event_category_all_day.sql` | `events`에 `category`(기본 `PERSONAL`, 검사 제약), `all_day`(기본 `false`) 추가 |
 | V10 | `V10__team_profile_and_invite_code.sql` | `teams`에 `description`, `color`(기본 `violet`, 검사 제약), `invite_code`(고유) 추가 |
 | V11 | `V11__event_shares.sql` | 일정 공유 연결 테이블 `event_shares(event_id, team_id)` 생성 |
+| V12 | `V12__timetable.sql` | 사용자별 시간표 `timetables` 생성 |
 
-빈 DB와 V2까지 적용된 DB 모두에서 V11까지 적용되는 것을 확인했습니다.
+빈 DB와 V2까지 적용된 DB 모두에서 V12까지 적용되는 것을 확인했습니다.
 
 ## 남은 작업
 
