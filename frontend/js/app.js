@@ -1642,8 +1642,9 @@ function renderUploadPreview() {
 // 입력값: 제목, 설명, 아이콘 이름
 // 출력값: 이미지 분석 오류·빈 결과 상태 HTML 문자열
 // 기능: 분석 실패와 일정 미검출 상태에 맞는 안내와 재시도 버튼을 표시한다.
-function renderAnalysisMessage(title, description, iconName) {
-  return `<div class="analysis-message"><span>${icon(iconName)}</span><h2>${title}</h2><p>${escapeAttribute(description)}</p><div class="analysis-message-actions"><button class="secondary-button" type="button" data-action="reset-upload">다른 사진 선택</button><button class="primary-button" type="button" data-action="${iconName === "warning" && state.upload.previewUrl ? "analyze-image" : "new-event"}">${iconName === "warning" && state.upload.previewUrl ? "다시 시도" : "직접 입력"}</button></div></div>`;
+function renderAnalysisMessage(title, description, iconName, canRetry = true) {
+  const retry = iconName === "warning" && state.upload.previewUrl;
+  return `<div class="analysis-message"><span>${icon(iconName)}</span><h2>${title}</h2><p>${escapeAttribute(description)}</p><div class="analysis-message-actions"><button class="secondary-button" type="button" data-action="reset-upload">다른 사진 선택</button>${canRetry ? `<button class="primary-button" type="button" data-action="${retry ? "analyze-image" : "new-event"}">${retry ? "다시 시도" : "직접 입력"}</button>` : ""}</div></div>`;
 }
 
 // 입력값: 없음
@@ -1655,10 +1656,12 @@ function renderUpload() {
   const isAnalyzing = state.upload.status === "analyzing";
   if (isAnalyzing) content = `<div class="notice-analyzing" role="status">
     <div class="preview-image-wrap"><img src="${escapeAttribute(state.upload.previewUrl)}" alt="분석할 공지 사진" /><div><i aria-hidden="true"></i><strong>일정을 찾고 있어요</strong></div></div>
+    ${api ? '<p class="analysis-wait-note">사진 한 장에 20~30초쯤 걸려요. 화면을 닫지 말고 기다려 주세요.</p>' : ""}
     <ol><li>${icon("check")}사진 확인</li><li>날짜·일정 찾기</li><li>결과 정리</li></ol>
   </div>`;
-  if (state.upload.status === "error") content = renderAnalysisMessage("이미지를 분석하지 못했어요", state.upload.error || "이미지가 선명한지 확인하고 다시 시도해 주세요.", "warning");
-  if (state.upload.status === "empty") content = renderAnalysisMessage("찾은 일정이 없어요", "날짜와 일정 내용이 잘 보이는 안내문으로 다시 시도해 주세요.", "calendar");
+  if (state.upload.status === "error") content = renderAnalysisMessage("이미지를 분석하지 못했어요", state.upload.error || "이미지가 선명한지 확인하고 다시 시도해 주세요.", "warning", state.upload.retriable !== false);
+  if (state.upload.status === "timeout") content = renderAnalysisMessage("시간이 오래 걸리고 있어요", "다시 시도해 주세요.", "warning");
+  if (state.upload.status === "empty") content = renderAnalysisMessage("찾은 일정이 없어요", (state.upload.warnings ?? []).join(" ") || "날짜와 일정 내용이 잘 보이는 안내문으로 다시 시도해 주세요.", "calendar");
 
   const isIdle = state.upload.status === "idle";
   const canAnalyze = state.upload.status === "preview" && state.upload.previewUrl;
@@ -1801,27 +1804,54 @@ function renderCameraReview() {
 }
 
 // 입력값: 분석된 일정 후보 객체
+// 출력값: 등록 전에 사용자가 확인해야 하는지 여부
+// 기능: 날짜가 올바르지 않거나 AI가 모호하다고 표시한 필드가 남아 있으면 등록할 수 없게 한다.
+function isCandidateUnresolved(candidate) {
+  return candidate.selected && (!isValidDateKey(candidate.date) || candidate.uncertain.length > 0);
+}
+
+// 입력값: 후보, 오류를 보일 필드 묶음 이름(title, date, time, other)
+// 출력값: 해당 필드 옆에 보일 서버 오류 문구 HTML
+// 기능: CANDIDATE_VALIDATION_FAILED의 후보별 오류를 어느 항목의 오류인지에 따라 나눠 보인다.
+function renderCandidateErrors(candidate, group) {
+  const groups = {
+    CANDIDATE_TITLE_MISSING: "title", CANDIDATE_DATE_MISSING: "date", CANDIDATE_DATE_UNCERTAIN: "date", INVALID_DATE: "date",
+    INVALID_TIME: "time", INVALID_TIME_RANGE: "time", CANDIDATE_TIME_INCOMPLETE: "time",
+  };
+  return (candidate.errors ?? []).filter(({ code }) => (groups[code] ?? "other") === group)
+    .map(({ message }) => `<p class="candidate-error" role="alert">${icon("warning")}${escapeAttribute(message)}</p>`).join("");
+}
+
+// 입력값: 분석된 일정 후보 객체
 // 출력값: 선택·수정 가능한 일정 후보 카드 HTML 문자열
 // 기능: AI가 추출한 각 일정과 확인이 필요한 필드를 구분해 표시한다.
 function renderCandidateCard(candidate) {
   const needsDate = !isValidDateKey(candidate.date) || candidate.uncertain.includes("날짜");
   const timing = candidate.period || (candidate.allDay ? "" : `${candidate.start}–${candidate.end}`);
   const dateText = needsDate ? "날짜 확인 필요" : formatKoreanDate(candidate.date).replace(/^\d+년 (.+) (.)요일$/u, "$1 ($2)");
-  const dateAndTime = [dateText, !needsDate && timing].filter(Boolean).join(" · ");
+  const dateAndTime = [dateText, !needsDate && timing, candidate.uncertain.includes("시간") && "시간 확인 필요"].filter(Boolean).join(" · ");
+  const otherUncertain = candidate.uncertain.filter((field) => field !== "날짜");
+  const lineClass = (field) => (candidate.uncertain.includes(field) ? "candidate-date-warning" : "");
   return `<article class="candidate-card ${candidate.selected ? "is-selected" : ""} ${needsDate && candidate.selected ? "needs-date" : ""}">
     <label class="candidate-check">
       <input type="checkbox" data-candidate-select="${candidate.id}" aria-label="${escapeAttribute(candidate.title)} 선택" ${candidate.selected ? "checked" : ""} />
       <span aria-hidden="true">${icon("check")}</span>
     </label>
     <div class="candidate-main">
-      <h3>${escapeAttribute(candidate.title)}</h3>
-      <p class="${needsDate ? "candidate-date-warning" : ""}">${icon("calendar")}${escapeAttribute(dateAndTime)}</p>
-      ${candidate.location ? `<p>${icon("pin")}${escapeAttribute(candidate.location)}</p>` : ""}
-      ${candidate.preparation ? `<p>${icon("note")}${escapeAttribute(candidate.preparation)}</p>` : ""}
+      <h3 class="${lineClass("제목")}">${escapeAttribute(candidate.title || "제목 없음")}</h3>
+      ${renderCandidateErrors(candidate, "title")}
+      <p class="${needsDate || candidate.uncertain.includes("시간") ? "candidate-date-warning" : ""}">${icon("calendar")}${escapeAttribute(dateAndTime)}</p>
+      ${renderCandidateErrors(candidate, "date")}${renderCandidateErrors(candidate, "time")}
+      ${candidate.location || candidate.uncertain.includes("장소") ? `<p class="${lineClass("장소")}">${icon("pin")}${escapeAttribute(candidate.location || "장소 확인 필요")}</p>` : ""}
+      ${candidate.preparation || candidate.uncertain.includes("준비물") ? `<p class="${lineClass("준비물")}">${icon("note")}${escapeAttribute(candidate.preparation || "준비물 확인 필요")}</p>` : ""}
+      ${candidate.repeat && candidate.repeat !== "반복 안 함" ? `<p class="${lineClass("반복")}">${icon("refresh")}${escapeAttribute(candidate.repeat)}</p>` : ""}
       ${needsDate && candidate.source ? `<p>${icon("note")}원문: ${escapeAttribute(candidate.source)}</p>` : ""}
+      ${(candidate.warnings ?? []).map((warning) => `<p class="candidate-note">${escapeAttribute(warning)}</p>`).join("")}
+      ${renderCandidateErrors(candidate, "other")}
     </div>
     <button class="candidate-edit" type="button" data-action="edit-candidate" data-candidate-id="${candidate.id}" aria-label="${escapeAttribute(candidate.title)} 수정">수정</button>
     ${needsDate && candidate.selected ? `<div class="candidate-warning"><p>${icon("warning")}공지에 정확한 날짜가 없어요</p><button type="button" data-action="edit-candidate" data-candidate-id="${candidate.id}">날짜 입력</button></div>` : ""}
+    ${!needsDate && otherUncertain.length && candidate.selected ? `<div class="candidate-warning"><p>${icon("warning")}확인이 필요해요: ${escapeAttribute(otherUncertain.join(", "))}</p><button type="button" data-action="edit-candidate" data-candidate-id="${candidate.id}">확인하기</button></div>` : ""}
   </article>`;
 }
 
@@ -1839,17 +1869,21 @@ function renderCandidateEditor() {
       <form class="candidate-form" data-form="candidate" novalidate>
         ${draft.source ? `<p class="candidate-source-line">${icon("note")}원문 · ${escapeAttribute(draft.source)}</p>` : ""}
         <label class="compact-field"><span>제목</span><input name="title" value="${escapeAttribute(draft.title)}" placeholder="일정 제목" /></label>
+        ${renderCandidateErrors(draft, "title")}
         <label class="compact-field"><span>날짜</span><input type="date" name="date" value="${escapeAttribute(draft.date)}" aria-invalid="${needsDate}" aria-describedby="candidate-date-help" />
           <small id="candidate-date-help" class="candidate-date-warning" ${needsDate ? "" : "hidden"}>공지에 날짜가 없어서 직접 골라 주세요</small></label>
+        ${renderCandidateErrors(draft, "date")}
         <div class="field-pair">
           <label class="compact-field"><span>시작 시간</span><input type="time" name="start" value="${escapeAttribute(draft.start)}" /></label>
           <label class="compact-field"><span>종료 시간</span><input type="time" name="end" value="${escapeAttribute(draft.end)}" /></label>
         </div>
+        ${renderCandidateErrors(draft, "time")}
         <label class="compact-field"><span>장소</span><input name="location" value="${escapeAttribute(draft.location)}" placeholder="공지에 없음" /></label>
         <details class="candidate-more-fields"><summary>준비물·메모</summary>
           <label class="compact-field"><span>준비물</span><input name="preparation" value="${escapeAttribute(draft.preparation)}" /></label>
           <label class="compact-field"><span>메모</span><textarea name="memo">${escapeAttribute(draft.memo)}</textarea></label>
         </details>
+        ${renderCandidateErrors(draft, "other")}
         <p class="candidate-form-error" role="alert" ${state.candidateFormError ? "" : "hidden"}>${escapeAttribute(state.candidateFormError)}</p>
         <button class="primary-button" type="submit">저장</button>
       </form>
@@ -1879,7 +1913,7 @@ function renderRegistrationComplete() {
 // 기능: 여러 일정 후보를 선택·수정한 뒤 한 번에 캘린더에 등록한다.
 function renderExtractionResults() {
   const selected = state.extractionCandidates.filter((candidate) => candidate.selected);
-  const unresolved = selected.filter(({ date, uncertain }) => !isValidDateKey(date) || uncertain.includes("날짜")).length;
+  const unresolved = selected.filter(isCandidateUnresolved).length;
   const hasModal = state.candidateDraft || state.sourcePreviewOpen || state.registrationComplete;
   return `<section class="screen extraction-screen">
     <header class="board-page-header notice-upload-header" ${hasModal ? "inert" : ""}>
@@ -1888,7 +1922,7 @@ function renderExtractionResults() {
       <button class="header-text-button" type="button" data-action="open-analysis-source" ${state.upload.previewUrl ? "" : "disabled"}>원본 보기</button>
     </header>
     <div class="result-scroll" ${hasModal ? "inert" : ""}>
-      <div class="result-summary"><h2>일정 ${state.extractionCandidates.length}개를 찾았어요</h2><p>예시 결과 · 등록할 일정을 고르고 확인해 주세요</p></div>
+      <div class="result-summary"><h2>일정 ${state.extractionCandidates.length}개를 찾았어요</h2><p>${api ? "" : "예시 결과 · "}등록할 일정을 고르고 확인해 주세요</p>${(state.upload.warnings ?? []).map((warning) => `<p class="candidate-note">${escapeAttribute(warning)}</p>`).join("")}</div>
       <div class="candidate-list">${state.extractionCandidates.map(renderCandidateCard).join("")}</div>
     </div>
     <footer class="result-actions" ${hasModal ? "inert" : ""}>
@@ -2514,6 +2548,148 @@ async function loadNotifications() {
   const missingIds = [...new Set(rawNotifications.map(({ eventId }) => eventId).filter((id) => id && !titles.has(id)))];
   await Promise.all(missingIds.map((id) => api.getEvent(id).then((item) => titles.set(id, item.title)).catch(() => {})));
   state.notifications = rawNotifications.map((item) => serverMappers.notificationFromServer(item, titles)).sort((first, second) => second.id - first.id);
+}
+
+// 입력값: 밀리초
+// 출력값: 그만큼 기다렸다가 풀리는 Promise
+// 기능: 분석 결과를 확인하는 간격만큼 기다린다.
+function waitForMilliseconds(milliseconds) {
+  return new Promise((resolve) => { window.setTimeout(resolve, milliseconds); });
+}
+
+// 입력값: 현재 업로드 상태 객체
+// 출력값: 없음
+// 기능: 분석 중인 요청이 화면에서 취소되거나 바뀌지 않았는지 확인하며 2초마다 결과를 조회한다. 90초가 지나면 시간 초과 화면을 보인다.
+async function pollAnalysis(upload) {
+  const intervalMs = window.PLANIT_ANALYSIS_POLL_MS ?? 2000;
+  const limitMs = window.PLANIT_ANALYSIS_TIMEOUT_MS ?? 90000;
+  let networkFailures = 0;
+  const isCurrent = () => state.upload === upload && upload.status === "analyzing";
+  while (isCurrent()) {
+    if (Date.now() - upload.startedAt > limitMs) {
+      upload.status = "timeout";
+      renderApp();
+      return;
+    }
+    let analysis = null;
+    try {
+      analysis = await api.getAnalysis(upload.analysisId);
+      networkFailures = 0;
+    } catch (error) {
+      if (error.code === "UNAUTHORIZED") return;
+      networkFailures += 1;
+      if (error.code !== "NETWORK" || networkFailures >= 3) {
+        if (isCurrent()) showAnalysisFailure(upload, error.code, planitApi.getErrorMessage(error), true);
+        return;
+      }
+    }
+    if (!isCurrent()) return;
+    if (analysis?.status === "needs_review") {
+      applyAnalysisResult(upload, analysis);
+      return;
+    }
+    if (analysis?.status === "failed") {
+      showAnalysisFailure(upload, analysis.failureCode, planitApi.getErrorMessage(analysis.failureCode || "AI_PROVIDER_ERROR"), !["IMAGE_MISSING", "IMAGE_DELETED"].includes(analysis.failureCode));
+      return;
+    }
+    await waitForMilliseconds(intervalMs);
+  }
+}
+
+// 입력값: 업로드 상태 객체, 실패 코드, 사용자 문구, 다시 시도 가능 여부
+// 출력값: 없음
+// 기능: 분석 실패를 업로드 화면의 오류 상태로 바꾼다.
+function showAnalysisFailure(upload, failureCode, message, retriable) {
+  Object.assign(upload, { status: "error", failureCode: failureCode || "", error: message, retriable });
+  renderApp();
+}
+
+// 입력값: 업로드 상태 객체, 서버의 needs_review 분석 응답
+// 출력값: 없음
+// 기능: 후보가 있으면 결과 확인 화면으로, 없으면 경고와 함께 빈 결과 화면으로 보낸다.
+function applyAnalysisResult(upload, analysis) {
+  upload.warnings = analysis.warnings || [];
+  state.extractionCandidates = analysis.candidates.map(serverMappers.candidateFromServer);
+  if (!state.extractionCandidates.length) {
+    upload.status = "empty";
+  } else {
+    upload.status = "preview";
+    state.currentView = "extractionResults";
+  }
+  renderApp();
+}
+
+// 입력값: 분석할 사진이 담긴 업로드 상태 객체
+// 출력값: 없음
+// 기능: 사진을 서버에 올리거나(처음), 이전 분석을 다시 시도하거나(실패), 이어서 기다리며(시간 초과) 분석 결과를 받는다.
+async function startImageAnalysis(upload) {
+  if (!upload.file && !upload.analysisId) {
+    showAnalysisFailure(upload, "IMAGE_MISSING", planitApi.getErrorMessage("IMAGE_MISSING"), false);
+    return;
+  }
+  const resumeOnly = upload.analysisId && upload.status === "timeout";
+  const retryFailed = upload.analysisId && upload.status === "error" && upload.failureCode;
+  state.currentView = "upload";
+  Object.assign(upload, { status: "analyzing", error: "", failureCode: "", startedAt: Date.now() });
+  renderApp();
+  try {
+    if (!upload.analysisId) upload.analysisId = (await api.createAnalysis(upload.file)).id;
+    else if (retryFailed && !resumeOnly) await api.retryAnalysis(upload.analysisId);
+  } catch (error) {
+    if (error.code !== "UNAUTHORIZED" && state.upload === upload) showAnalysisFailure(upload, error.code, planitApi.getErrorMessage(error), error.code !== "IMAGE_DELETED");
+    return;
+  }
+  await pollAnalysis(upload);
+}
+
+// 입력값: 수정한 후보와 편집창의 입력 초안
+// 출력값: 없음
+// 기능: 수정한 값을 서버 후보에 저장한다. 사용자가 확인했으므로 모호함 표시는 모두 해제한다.
+async function saveCandidateToServer(candidate, draft) {
+  const merged = { ...candidate, ...draft, title: draft.title.trim(), endDate: draft.date !== candidate.date ? "" : candidate.endDate };
+  const updated = await runServerTask(() => api.updateCandidate(state.upload.analysisId, candidate.serverId, serverMappers.candidateToUpdateBody(merged, candidate.uncertainRaw)), {
+    onError: (error) => {
+      state.candidateFormError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  if (!updated) return;
+  Object.assign(candidate, serverMappers.candidateFromServer(updated), { selected: candidate.selected, errors: [] });
+  state.candidateDraft = null;
+  state.editingCandidateId = null;
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 선택한 후보를 서버에서 일정으로 확정한다. 서버가 거절하면 후보마다 이유를 해당 항목 옆에 보인다.
+async function confirmCandidatesOnServer() {
+  const selected = state.extractionCandidates.filter((candidate) => candidate.selected);
+  if (!selected.length) return;
+  state.extractionCandidates.forEach((candidate) => { candidate.errors = []; });
+  const confirmed = await runServerTask(async () => {
+    await api.confirmAnalysis(state.upload.analysisId, selected.map(({ serverId }) => serverId));
+    const saved = [...selected].sort((first, second) => first.date.localeCompare(second.date));
+    await loadEvents(saved[0].date);
+    const [year, month, day] = saved[0].date.split("-").map(Number);
+    state.calendarYear = year;
+    state.calendarMonth = month;
+    state.calendarSelectedDay = day;
+    state.calendarFilter = "all";
+    state.registrationComplete = saved;
+    return true;
+  }, {
+    onError: (error) => {
+      if (error.code !== "CANDIDATE_VALIDATION_FAILED") return false;
+      for (const item of error.details?.errors ?? []) {
+        const candidate = state.extractionCandidates.find(({ serverId }) => serverId === item.candidateId);
+        if (candidate) candidate.errors.push({ code: item.code, message: planitApi.getCandidateErrorMessage(item.code) });
+      }
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  if (confirmed) renderApp();
 }
 
 // 입력값: 읽음 처리할 알림 항목 목록
@@ -3154,6 +3330,10 @@ function handleSubmit(event) {
       renderApp();
       return;
     }
+    if (api) {
+      void saveCandidateToServer(candidate, state.candidateDraft);
+      return;
+    }
     const period = candidate.start === start && candidate.end === end ? candidate.period : "";
     Object.assign(candidate, state.candidateDraft, { title: title.trim(), allDay: !start, uncertain: [], period });
     state.candidateDraft = null;
@@ -3501,6 +3681,10 @@ function handleClick(event) {
     state.upload = { status: "idle", fileName: "", fileSize: 0, previewUrl: "", error: "" };
     openCamera();
   }
+  if ((action === "analyze-image" || action === "use-camera-photo") && state.upload.previewUrl && api) {
+    void startImageAnalysis(state.upload);
+    return;
+  }
   if ((action === "analyze-image" || action === "use-camera-photo") && state.upload.previewUrl) {
     const upload = state.upload;
     state.currentView = "upload";
@@ -3533,6 +3717,11 @@ function handleClick(event) {
     state.editingCandidateId = null;
     state.candidateDraft = null;
     state.candidateFormError = "";
+  }
+  if (action === "register-candidates" && state.currentView === "extractionResults" && !state.registrationComplete && api) {
+    if (!state.extractionCandidates.some(({ selected }) => selected) || state.extractionCandidates.some(isCandidateUnresolved)) return;
+    void confirmCandidatesOnServer();
+    return;
   }
   if (action === "register-candidates" && state.currentView === "extractionResults" && !state.registrationComplete) {
     const selected = state.extractionCandidates.filter((candidate) => candidate.selected)
@@ -3677,7 +3866,7 @@ function processImageFile(file, source = "gallery") {
     renderApp();
     return;
   }
-  state.upload = { status: "preview", fileName: file.name, fileSize: file.size, previewUrl: URL.createObjectURL(file), error: "" };
+  state.upload = { status: "preview", fileName: file.name, fileSize: file.size, previewUrl: URL.createObjectURL(file), error: "", ...(api ? { file } : {}) };
   state.currentView = source === "camera" ? "cameraReview" : "upload";
   renderApp();
 }

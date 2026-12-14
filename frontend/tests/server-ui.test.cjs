@@ -18,7 +18,8 @@ function createServerApp(routes = {}, { refreshToken = "" } = {}) {
     PLANIT_API_BASE: "http://fake",
     sessionStorage: { getItem: () => null, setItem() { throw new Error("서버 연동 모드는 sessionStorage에 저장하지 않아야 해요"); } },
     localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) },
-    setTimeout: () => 0,
+    setTimeout: (handler, milliseconds = 0) => setTimeout(handler, Math.min(milliseconds, 3)),
+    FormData,
     fetch: async (url, init = {}) => {
       const key = `${init.method} ${url.replace("http://fake", "").split("?")[0]}`;
       const body = init.body && typeof init.body === "string" ? JSON.parse(init.body) : init.body;
@@ -364,4 +365,119 @@ test("서버 연동 모드: 읽음 처리 요청이 실패하면 안 읽음으�
   await app.flush();
   assert.equal(app.evaluate("state.notifications[0].isRead"), false);
   assert.match(app.root.innerHTML, /요청을 처리하지 못했어요/u);
+});
+
+const rawCandidate = (overrides = {}) => ({
+  id: 11, position: 0, title: "수학 수행평가", startDate: "2026-12-22", startTime: "", endDate: "", endTime: "", timezone: "Asia/Seoul",
+  location: "", materials: ["계산기"], description: "", recurring: false, recurrenceNote: "", uncertainFields: [], warnings: [], eventId: null, recurrence: null, ...overrides,
+});
+
+// 입력값: 분석 흐름 경로 응답 덮어쓰기, 시간 제한 옵션
+// 출력값: 사진을 고르고 분석 시작 직전 상태인 앱
+// 기능: 작은 가짜 이미지 한 장으로 분석 화면까지 준비한다. 실제 서버나 Gemini는 부르지 않는다.
+async function createUploadApp(overrides = {}, { timeoutMs } = {}) {
+  const app = await createLoggedInApp({ "POST /api/analyses": () => ({ status: 202, body: { id: 7, status: "pending", candidates: [] } }), ...overrides });
+  app.window.PLANIT_ANALYSIS_POLL_MS = 1;
+  if (timeoutMs !== undefined) app.window.PLANIT_ANALYSIS_TIMEOUT_MS = timeoutMs;
+  app.window.testFile = new File([new Uint8Array([137, 80, 78, 71])], "공지.png", { type: "image/png" });
+  app.evaluate('state.currentView = "upload"; processImageFile(window.testFile);');
+  return app;
+}
+
+test("사진 분석: 올린 사진을 multipart로 보내고 진행 중 안내를 보이다가 후보가 나오면 결과 화면으로 간다", async () => {
+  let polls = 0;
+  const app = await createUploadApp({
+    "GET /api/analyses/7": () => ({ body: ++polls < 3 ? { id: 7, status: "processing", candidates: [] } : { id: 7, status: "needs_review", warnings: ["표 일부가 흐려요"], candidates: [rawCandidate(), rawCandidate({ id: 12, title: "과학 발표", location: "", uncertainFields: ["location"] })] } }),
+  });
+  app.click("analyze-image");
+  assert.match(app.root.innerHTML, /일정을 찾고 있어요/u);
+  assert.match(app.root.innerHTML, /20~30초/u);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const post = app.calls.find(({ key }) => key === "POST /api/analyses");
+  assert.equal(post.body.get("image").name, "공지.png");
+  assert.equal(post.body.get("timezone"), "Asia/Seoul");
+  assert.equal(app.evaluate("state.currentView"), "extractionResults");
+  assert.match(app.root.innerHTML, /일정 2개를 찾았어요/u);
+  assert.match(app.root.innerHTML, /표 일부가 흐려요/u);
+  assert.match(app.root.innerHTML, /확인이 필요해요: 장소/u);
+  assert.match(app.root.innerHTML, /일정 2개 등록/u);
+  assert.match(app.root.innerHTML, /data-action="register-candidates" disabled/u);
+});
+
+test("사진 분석: 모호한 항목을 수정해 저장하면 resolvedFields와 시간대를 보내고, 확정하면 일정을 다시 불러온다", async () => {
+  const app = await createUploadApp({
+    "GET /api/analyses/7": () => ({ body: { id: 7, status: "needs_review", candidates: [rawCandidate({ id: 12, uncertainFields: ["location"] })] } }),
+    "PUT /api/analyses/7/candidates/12": (body) => ({ body: rawCandidate({ id: 12, ...body, uncertainFields: [] }) }),
+    "POST /api/analyses/7/confirm": () => ({ body: { analysis: { id: 7, status: "confirmed" }, createdEventIds: [30] } }),
+  });
+  app.click("analyze-image");
+  await app.flush();
+  app.click("edit-candidate", { candidateId: "12" });
+  app.evaluate('state.candidateDraft.location = "과학실";');
+  app.submit("candidate");
+  await app.flush();
+  const put = app.calls.find(({ key }) => key === "PUT /api/analyses/7/candidates/12").body;
+  assert.deepEqual([put.timezone, put.location, put.resolvedFields, put.startDate, put.materials], ["Asia/Seoul", "과학실", ["location"], "2026-12-22", ["계산기"]]);
+  assert.doesNotMatch(app.root.innerHTML, /data-action="register-candidates" disabled/u);
+  app.click("register-candidates");
+  await app.flush();
+  assert.deepEqual(app.calls.find(({ key }) => key === "POST /api/analyses/7/confirm").body, { candidateIds: [12] });
+  assert.match(app.root.innerHTML, /일정 1개를 등록했어요/u);
+});
+
+test("사진 분석: 확정이 거절되면(CANDIDATE_VALIDATION_FAILED) 후보 카드 옆에 이유를 보인다", async () => {
+  const app = await createUploadApp({
+    "GET /api/analyses/7": () => ({ body: { id: 7, status: "needs_review", candidates: [rawCandidate({ id: 12 })] } }),
+    "POST /api/analyses/7/confirm": () => ({ status: 400, body: { code: "CANDIDATE_VALIDATION_FAILED", message: "x", errors: [{ candidateId: 12, code: "INVALID_DATE", message: "bad" }] } }),
+  });
+  app.click("analyze-image");
+  await app.flush();
+  app.click("register-candidates");
+  await app.flush();
+  assert.match(app.root.innerHTML, /달력에 없는 날짜예요/u);
+  assert.equal(app.evaluate("state.registrationComplete"), null);
+});
+
+test("사진 분석: 실패하면 실패 코드별 문구와 다시 시도 버튼을 보이고, 다시 시도는 retry API를 부른다", async () => {
+  let failed = true;
+  const app = await createUploadApp({
+    "GET /api/analyses/7": () => ({ body: failed ? { id: 7, status: "failed", failureCode: "AI_TIMEOUT", candidates: [] } : { id: 7, status: "needs_review", candidates: [rawCandidate()] } }),
+    "POST /api/analyses/7/retry": () => { failed = false; return { status: 202, body: { id: 7, status: "pending", candidates: [] } }; },
+  });
+  app.click("analyze-image");
+  await app.flush();
+  assert.match(app.root.innerHTML, /사진 분석이 너무 오래 걸렸어요/u);
+  assert.match(app.root.innerHTML, /다시 시도/u);
+  app.click("analyze-image");
+  await app.flush();
+  assert.equal(app.calls.some(({ key }) => key === "POST /api/analyses/7/retry"), true);
+  assert.equal(app.evaluate("state.currentView"), "extractionResults");
+});
+
+test("사진 분석: 90초(테스트에서는 짧게) 넘게 끝나지 않으면 시간 초과 안내와 다시 시도 버튼을 보인다", async () => {
+  const app = await createUploadApp({ "GET /api/analyses/7": () => ({ body: { id: 7, status: "processing", candidates: [] } }) }, { timeoutMs: 20 });
+  app.click("analyze-image");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.match(app.root.innerHTML, /시간이 오래 걸리고 있어요/u);
+  assert.match(app.root.innerHTML, /다시 시도해 주세요/u);
+  assert.match(app.root.innerHTML, /data-action="analyze-image"/u);
+});
+
+test("사진 분석: 후보가 하나도 없으면 경고와 함께 빈 결과 화면을 보인다", async () => {
+  const app = await createUploadApp({ "GET /api/analyses/7": () => ({ body: { id: 7, status: "needs_review", warnings: ["사진에서 날짜를 찾지 못했어요"], candidates: [] } }) });
+  app.click("analyze-image");
+  await app.flush();
+  assert.match(app.root.innerHTML, /찾은 일정이 없어요/u);
+  assert.match(app.root.innerHTML, /사진에서 날짜를 찾지 못했어요/u);
+  assert.equal(app.evaluate("state.currentView"), "upload");
+});
+
+test("사진 분석: 분석 취소를 누르면 더 이상 조회하지 않는다", async () => {
+  const app = await createUploadApp({ "GET /api/analyses/7": () => ({ body: { id: 7, status: "processing", candidates: [] } }) });
+  app.click("analyze-image");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  app.click("cancel-analysis");
+  const before = app.calls.filter(({ key }) => key === "GET /api/analyses/7").length;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(app.calls.filter(({ key }) => key === "GET /api/analyses/7").length - before <= 1, true);
 });
