@@ -71,6 +71,13 @@ test("회원가입에서 세 항목을 확인하고 약관 동의 후 아이디�
   assert.deepEqual(fields, ["username", "email", "password"]);
   assert.doesNotMatch(root.innerHTML, /학교|학년|비밀번호 확인/u);
   assert.doesNotMatch(root.innerHTML, /고등학생 기준/u);
+  const metRules = () => [...root.innerHTML.matchAll(/<li data-rule="(\w+)" class="is-met"/gu)].map((match) => match[1]);
+  assert.deepEqual(metRules(), []);
+  evaluate('state.signup.password = "abc"; renderApp();');
+  assert.deepEqual(metRules(), ["letter"]);
+  evaluate('state.signup.password = "abc12345"; renderApp();');
+  assert.deepEqual(metRules(), ["letter", "number", "length"]);
+  evaluate('state.signup.password = "";');
   evaluate('state.signup = { username: "reader", email: "invalid-address", password: "sample123" }');
   submit("signup");
   assert.equal(evaluate("state.currentView"), "signup");

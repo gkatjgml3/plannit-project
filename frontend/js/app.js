@@ -312,7 +312,7 @@ function renderAccountPassword(formName) {
         <input id="account-password" name="password" type="${shown ? "text" : "password"}" autocomplete="${signup ? "new-password" : "current-password"}" required placeholder="비밀번호 입력" value="${escapeAttribute(password)}" ${signup ? 'aria-describedby="signup-password-guide"' : ""} />
         <button class="input-icon" type="button" data-action="toggle-password" data-password-field="${formName}" aria-label="비밀번호 표시" aria-pressed="${shown}">${icon("eye")}</button>
       </div>
-      ${signup ? `<small class="auth-password-guide ${isSignupPasswordValid(password) ? "is-valid" : ""}" id="signup-password-guide">영문과 숫자를 포함해 8자 이상</small>` : ""}
+      ${signup ? renderPasswordRules(password) : ""}
     </div>`;
 }
 
@@ -2199,10 +2199,26 @@ function isAccountEmailValid(email) {
 }
 
 // 입력값: 가입 비밀번호
+// 출력값: 조건별(letter, number, length) 충족 여부 객체
+// 기능: 비밀번호가 영문, 숫자, 길이 조건을 각각 만족하는지 검사한다.
+function getPasswordRules(password) {
+  return { letter: /[A-Za-z]/.test(password), number: /\d/.test(password), length: password.length >= 8 };
+}
+
+// 입력값: 가입 비밀번호
+// 출력값: 비밀번호 조건 체크 목록 HTML 문자열
+// 기능: 조건을 충족한 항목만 체크 표시가 켜지는 목록을 만든다.
+function renderPasswordRules(password) {
+  const rules = getPasswordRules(password);
+  const labels = [["letter", "영문 포함"], ["number", "숫자 포함"], ["length", "8자 이상"]];
+  return `<ul class="auth-password-rules" id="signup-password-guide" aria-label="비밀번호 조건">${labels.map(([rule, label]) => `<li data-rule="${rule}" class="${rules[rule] ? "is-met" : ""}"><i>${icon("check")}</i>${label}</li>`).join("")}</ul>`;
+}
+
+// 입력값: 가입 비밀번호
 // 출력값: 비밀번호 조건 충족 여부
 // 기능: 가입에 사용하는 길이와 문자 조건을 검사한다.
 function isSignupPasswordValid(password) {
-  return password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password);
+  return Object.values(getPasswordRules(password)).every(Boolean);
 }
 
 // 입력값: 없음
@@ -2302,7 +2318,8 @@ function syncAccountForm(form) {
   form.querySelector("#account-email").setAttribute("aria-invalid", String(hasEmailError));
   form.querySelector("#account-email-error").hidden = !hasEmailError;
   if (formName === "signup") {
-    form.querySelector("#signup-password-guide").classList.toggle("is-valid", isSignupPasswordValid(state.signup.password));
+    const rules = getPasswordRules(state.signup.password);
+    form.querySelectorAll("#signup-password-guide [data-rule]").forEach((item) => item.classList.toggle("is-met", rules[item.dataset.rule]));
     submitButton.disabled = !isSignupValid();
   } else {
     submitButton.disabled = !isPasswordResetValid();

@@ -3180,8 +3180,45 @@ textarea {
   line-height: 1.4;
 }
 
-.auth-password-guide.is-valid {
+.auth-password-rules {
+  display: flex;
+  margin: 0 0 0 2px;
+  padding: 0;
+  gap: 14px;
+  list-style: none;
+}
+
+.auth-password-rules li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.auth-password-rules i {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 4px;
+  color: transparent;
+  background: var(--line);
+}
+
+.auth-password-rules i svg {
+  width: 11px;
+  height: 11px;
+}
+
+.auth-password-rules li.is-met {
   color: var(--primary-dark);
+}
+
+.auth-password-rules li.is-met i {
+  color: var(--white);
+  background: var(--primary);
 }
 
 .auth-email-error {
