@@ -1,17 +1,9 @@
 package com.planit.analysis.analyzer;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.TextStyle;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
@@ -20,7 +12,6 @@ import com.planit.analysis.analyzer.AnalyzerResult.RecurrenceDraft;
 
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -36,10 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Conditional(AnalyzerChoice.GeminiSelected.class)
 public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 
-	private static final JsonMapper MAPPER = JsonMapper.builder().build();
-	private static final String PROVIDER_MESSAGE = "AI 분석에 실패했습니다. 잠시 후 다시 시도하세요.";
-	private static final String TIMEOUT_MESSAGE = "AI 분석 시간이 초과되었습니다. 다시 시도하세요.";
-	private static final String INVALID_MESSAGE = "AI 응답을 해석하지 못했습니다. 다시 시도하세요.";
+	private static final JsonMapper MAPPER = GeminiClient.MAPPER;
 
 	private static final String INSTRUCTIONS = """
 			너는 학교 안내문·공지·시간표 이미지에서 일정을 뽑아 내는 도구다. 아래 규칙을 반드시 지킨다.
@@ -53,16 +41,11 @@ public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 			""";
 
 	private final GeminiProperties properties;
-	private final HttpClient client;
+	private final GeminiClient client;
 
 	public GeminiScheduleAnalyzer(GeminiProperties properties) {
-		if (properties.apiKey() == null || properties.apiKey().isBlank()) {
-			throw new IllegalStateException(
-					"Gemini 키가 없습니다. 사용자 폴더의 .planit/gemini.local.properties에 planit.ai.gemini.api-key=키 한 줄을 넣거나 "
-							+ "환경변수 GEMINI_API_KEY를 설정하세요. (키 없이 개발하려면 AI_ANALYZER를 fake로 두세요.)");
-		}
 		this.properties = properties;
-		this.client = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();
+		this.client = new GeminiClient(properties);
 	}
 
 	/**
@@ -72,54 +55,16 @@ public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 	 */
 	@Override
 	public AnalyzerResult analyze(AnalysisInput input) {
-		String body = MAPPER.writeValueAsString(buildRequest(input));
-		HttpRequest request = HttpRequest.newBuilder(URI.create(properties.baseUrl() + "/v1beta/interactions"))
-				.timeout(properties.timeout())
-				.header("x-goog-api-key", properties.apiKey())
-				.header("Api-Revision", properties.apiRevision())
-				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-				.build();
-		HttpResponse<String> response;
-		try {
-			response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-		}
-		catch (HttpTimeoutException e) {
-			throw new ScheduleAnalysisException("AI_TIMEOUT", TIMEOUT_MESSAGE);
-		}
-		catch (IOException e) {
-			throw new ScheduleAnalysisException("AI_PROVIDER_ERROR", PROVIDER_MESSAGE);
-		}
-		catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new ScheduleAnalysisException("AI_PROVIDER_ERROR", PROVIDER_MESSAGE);
-		}
-		if (response.statusCode() < 200 || response.statusCode() >= 300) {
-			throw new ScheduleAnalysisException("AI_PROVIDER_ERROR", PROVIDER_MESSAGE);
-		}
-		return parse(response.body(), input.timezone());
+		return toResult(client.generate(buildRequest(input)), input.timezone());
 	}
 
-	/** 입력값: 분석 입력 / 출력값: Interactions API 요청 본문 / 기능: 이미지(base64)와 지시문, 응답 JSON 스키마를 담는다. 요청은 저장하지 않게(store=false) 한다. */
+	/** 입력값: 분석 입력 / 출력값: Interactions API 요청 본문 / 기능: 이미지와 지시문, 응답 JSON 스키마를 담는다. */
 	private ObjectNode buildRequest(AnalysisInput input) {
 		ZoneId zone = ZoneId.of(input.timezone());
 		LocalDate today = LocalDate.now(zone);
 		String system = INSTRUCTIONS + "\n업로드 시각 기준 오늘은 " + today + "(" + today.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.KOREAN)
 				+ "), 시간대는 " + input.timezone() + "이다.";
-
-		ObjectNode root = MAPPER.createObjectNode();
-		root.put("model", properties.model());
-		root.put("system_instruction", system);
-		root.put("store", false);
-		ArrayNode content = root.putArray("input");
-		content.addObject().put("type", "text").put("text", "이 이미지에서 일정을 모두 뽑아 JSON으로 답해라.");
-		content.addObject().put("type", "image").put("data", Base64.getEncoder().encodeToString(input.image()))
-				.put("mime_type", input.contentType());
-		ObjectNode format = root.putObject("response_format");
-		format.put("type", "text");
-		format.put("mime_type", "application/json");
-		format.set("schema", schema());
-		return root;
+		return client.requestBody(system, "이 이미지에서 일정을 모두 뽑아 JSON으로 답해라.", input.image(), input.contentType(), schema());
 	}
 
 	/** 출력값: AnalyzerResult에 대응하는 응답 JSON 스키마(구조화 출력용). */
@@ -158,40 +103,6 @@ public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 		props.putObject("warnings").put("type", "array").putObject("items").put("type", "string");
 		schema.putArray("required").add("candidates");
 		return schema;
-	}
-
-	/** 입력값: Interactions 응답 본문 / 출력값: AnalyzerResult / 기능: 응답에서 모델 출력 JSON을 꺼내 검증하며 내부 모델로 바꾼다. 맞지 않으면 AI_INVALID_RESPONSE. */
-	AnalyzerResult parse(String responseBody, String timezone) {
-		try {
-			JsonNode envelope = MAPPER.readTree(responseBody);
-			JsonNode status = envelope.get("status");
-			if (status != null && status.isString() && !"completed".equals(status.stringValue())) {
-				throw new ScheduleAnalysisException("AI_PROVIDER_ERROR", PROVIDER_MESSAGE);
-			}
-			StringBuilder text = new StringBuilder();
-			JsonNode steps = envelope.get("steps");
-			if (steps != null && steps.isArray()) {
-				for (JsonNode step : steps) {
-					JsonNode type = step.get("type");
-					JsonNode content = step.get("content");
-					if (type != null && "model_output".equals(type.asString()) && content != null && content.isArray()) {
-						for (JsonNode part : content) {
-							JsonNode partText = part.get("text");
-							if (partText != null && partText.isString()) {
-								text.append(partText.stringValue());
-							}
-						}
-					}
-				}
-			}
-			if (text.toString().isBlank()) {
-				throw invalid();
-			}
-			return toResult(MAPPER.readTree(text.toString()), timezone);
-		}
-		catch (JacksonException e) {
-			throw invalid();
-		}
 	}
 
 	private AnalyzerResult toResult(JsonNode root, String timezone) {
@@ -282,7 +193,7 @@ public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 	}
 
 	private static ScheduleAnalysisException invalid() {
-		return new ScheduleAnalysisException("AI_INVALID_RESPONSE", INVALID_MESSAGE);
+		return GeminiClient.invalid();
 	}
 
 }
