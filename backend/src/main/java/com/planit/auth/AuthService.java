@@ -9,6 +9,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
 
+import com.planit.auth.AuthDtos.Agreements;
 import com.planit.auth.AuthDtos.LoginRequest;
 import com.planit.auth.AuthDtos.SignupRequest;
 import com.planit.auth.AuthDtos.TokenResponse;
@@ -56,15 +57,27 @@ public class AuthService {
 		this.jwtProperties = jwtProperties;
 	}
 
-	/** 입력값: 이메일·비밀번호·이름 / 출력값: 만든 사용자 / 기능: 비밀번호를 BCrypt 해시로 저장해 가입시킨다. */
+	/**
+	 * 입력값: 이메일·비밀번호·이름, 선택 약관 동의 / 출력값: 만든 사용자
+	 * 기능: 비밀번호를 BCrypt 해시로 저장해 가입시킨다. 약관 동의가 있으면 필수 항목 동의를 확인하고
+	 * 동의 시각과 알림 수신 동의를 저장한다(없으면 기존처럼 동의 정보 없이 가입).
+	 */
 	public UserResponse signup(SignupRequest request) {
+		Agreements agreements = request.agreements();
+		if (agreements != null
+				&& (!Boolean.TRUE.equals(agreements.service()) || !Boolean.TRUE.equals(agreements.privacy()))) {
+			throw ApiException.badRequest("TERMS_NOT_AGREED", "서비스 이용약관과 개인정보 처리방침에 모두 동의해야 가입할 수 있습니다.");
+		}
 		String email = normalizeEmail(request.email());
 		if (users.existsByEmail(email)) {
 			throw ApiException.conflict("EMAIL_TAKEN", "이미 가입된 이메일입니다.");
 		}
 		try {
-			User user = users.saveAndFlush(
-					new User(email, passwordEncoder.encode(request.password()), request.name().trim()));
+			User newUser = new User(email, passwordEncoder.encode(request.password()), request.name().trim());
+			if (agreements != null) {
+				newUser.agreeToTerms(Boolean.TRUE.equals(agreements.notification()));
+			}
+			User user = users.saveAndFlush(newUser);
 			return new UserResponse(user.getId(), user.getEmail(), user.getName());
 		}
 		catch (DataIntegrityViolationException e) {

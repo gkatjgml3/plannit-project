@@ -12,6 +12,9 @@ public final class ApiExamples {
 	// ---------- 인증 ----------
 	public static final String SIGNUP_REQUEST = """
 			{"email": "student@example.com", "password": "password123", "name": "김학생"}""";
+	public static final String SIGNUP_WITH_AGREEMENTS_REQUEST = """
+			{"email": "student@example.com", "password": "password123", "name": "김학생",
+			 "agreements": {"service": true, "privacy": true, "notification": false}}""";
 	public static final String USER = """
 			{"id": 1, "email": "student@example.com", "name": "김학생"}""";
 	public static final String LOGIN_REQUEST = """

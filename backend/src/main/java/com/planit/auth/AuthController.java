@@ -37,10 +37,16 @@ public class AuthController {
 	/** 입력값: 이메일·비밀번호·이름 / 출력값: 201과 만든 사용자 / 기능: 회원가입. */
 	@PostMapping("/signup")
 	@ResponseStatus(HttpStatus.CREATED)
-	@Operation(summary = "회원가입", description = "비밀번호는 8자 이상이며 BCrypt 해시로 저장된다.\n\n"
-			+ "오류: 400 VALIDATION_FAILED, 409 EMAIL_TAKEN")
-	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(value = ApiExamples.SIGNUP_REQUEST)))
+	@Operation(summary = "회원가입", description = "비밀번호는 8자 이상이며 BCrypt 해시로 저장된다. "
+			+ "선택 필드 `agreements`가 있으면 service·privacy가 모두 true여야 하고, 동의 시각과 알림 수신 동의(notification)를 저장한다. "
+			+ "`agreements` 없이도 가입할 수 있다.\n\n"
+			+ "오류: 400 VALIDATION_FAILED, 400 TERMS_NOT_AGREED, 409 EMAIL_TAKEN")
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = {
+			@ExampleObject(name = "약관 동의 없이", value = ApiExamples.SIGNUP_REQUEST),
+			@ExampleObject(name = "약관 동의 포함", value = ApiExamples.SIGNUP_WITH_AGREEMENTS_REQUEST) }))
 	@ApiResponse(responseCode = "201", content = @Content(examples = @ExampleObject(value = ApiExamples.USER)))
+	@ApiResponse(responseCode = "400", description = "TERMS_NOT_AGREED", content = @Content(examples = @ExampleObject(value = """
+			{"code": "TERMS_NOT_AGREED", "message": "서비스 이용약관과 개인정보 처리방침에 모두 동의해야 가입할 수 있습니다."}""")))
 	@ApiResponse(responseCode = "409", description = "EMAIL_TAKEN", content = @Content(examples = @ExampleObject(value = ApiExamples.ERROR)))
 	public UserResponse signup(@Valid @RequestBody SignupRequest request) {
 		return authService.signup(request);

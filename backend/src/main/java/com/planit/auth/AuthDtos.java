@@ -12,7 +12,12 @@ public final class AuthDtos {
 	public record SignupRequest(
 			@NotBlank @Email @Size(max = 255) String email,
 			@NotBlank @Size(min = 8, max = 100) String password,
-			@NotBlank @Size(max = 100) String name) {
+			@NotBlank @Size(max = 100) String name,
+			Agreements agreements) {
+	}
+
+	/** 약관 동의. service(이용약관)와 privacy(개인정보)는 필수 동의, notification(알림 수신)은 선택 동의. */
+	public record Agreements(Boolean service, Boolean privacy, Boolean notification) {
 	}
 
 	public record LoginRequest(@NotBlank String email, @NotBlank String password) {

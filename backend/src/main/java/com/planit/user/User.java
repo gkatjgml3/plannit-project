@@ -28,6 +28,13 @@ public class User {
 	@Column(nullable = false, length = 100)
 	private String name;
 
+	/** 서비스 이용약관·개인정보 처리방침에 동의한 시각. 동의 정보 없이 가입했으면 null. */
+	@Column(name = "terms_agreed_at")
+	private Instant termsAgreedAt;
+
+	@Column(name = "notification_agreed", nullable = false)
+	private boolean notificationAgreed;
+
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
@@ -41,6 +48,12 @@ public class User {
 		this.email = email;
 		this.passwordHash = passwordHash;
 		this.name = name;
+	}
+
+	/** 입력값: 알림 수신 동의 여부 / 출력값: 없음 / 기능: 지금 시각을 약관 동의 시각으로 기록한다. */
+	public void agreeToTerms(boolean notificationAgreed) {
+		this.termsAgreedAt = Instant.now();
+		this.notificationAgreed = notificationAgreed;
 	}
 
 	@PrePersist
@@ -68,6 +81,14 @@ public class User {
 
 	public String getName() {
 		return name;
+	}
+
+	public Instant getTermsAgreedAt() {
+		return termsAgreedAt;
+	}
+
+	public boolean isNotificationAgreed() {
+		return notificationAgreed;
 	}
 
 }

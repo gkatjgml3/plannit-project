@@ -72,10 +72,11 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | GET | `/health` | 서버·DB 상태 |
-| POST | `/api/auth/signup` | 회원가입 `{email, password(8자 이상), name}` |
+| POST | `/api/auth/signup` | 회원가입 `{email, password(8자 이상), name, agreements?}` (`agreements`는 선택) |
 | POST | `/api/auth/login` | 로그인 → 액세스·리프레시 토큰 |
 | POST | `/api/auth/refresh` | 토큰 재발급(리프레시 토큰 교체) |
 | POST | `/api/auth/logout` | 리프레시 토큰 폐기 |
+| GET | `/api/users/me` | 내 정보 `{id, email, name}` |
 | POST | `/api/events` | 개인 일정 생성 (`Idempotency-Key` 헤더 선택) |
 | GET | `/api/events?from=2026-11-01&to=2026-11-30` | 내 개인 일정 + 내가 속한 팀 일정, 반복 회차 펼침 (최대 366일) |
 | GET | `/api/events/{id}` | 일정 하나 조회 (반복 일정은 원본) |
@@ -119,6 +120,12 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 - 이미 사용한 리프레시 토큰이 다시 오면 탈취로 보고 그 사용자의 리프레시 토큰을 **모두** 폐기합니다(`401 REFRESH_TOKEN_REUSED`). 로그아웃한 토큰은 `401 REFRESH_TOKEN_REVOKED`입니다.
 - 로그아웃은 리프레시 토큰만 폐기합니다. 이미 발급된 액세스 토큰은 만료될 때까지 쓸 수 있습니다.
 - 비밀번호는 BCrypt로 저장합니다. 로그에는 토큰·비밀번호를 남기지 않습니다.
+
+### 회원가입과 약관 동의
+
+- 요청에 선택 필드 `agreements: {service, privacy, notification}`을 보낼 수 있습니다. 필드가 있으면 `service`(이용약관)와 `privacy`(개인정보)가 모두 `true`여야 하고, 아니면(빠진 값 포함) `400 TERMS_NOT_AGREED`이며 가입되지 않습니다. `notification`(알림 수신)은 선택 동의이며 빠지면 `false`입니다.
+- 동의하면 `users.terms_agreed_at`에 동의 시각, `users.notification_agreed`에 알림 수신 동의 여부를 저장합니다. `agreements` 없이 가입하면 `terms_agreed_at`이 비어 있고 기존처럼 동작합니다.
+- `GET /api/users/me`는 로그인한 사용자의 `{id, email, name}`만 돌려줍니다(비밀번호 해시·동의 정보는 응답에 없음).
 
 ### 일정
 
@@ -213,8 +220,9 @@ AI 제공 업체는 아직 정하지 않았습니다(`[미정]`). 분석은 교�
 | V5 | `V5__notification_outbox.sql` | `notification_outbox` 생성 |
 | V6 | `V6__image_retention.sql` | `image_analyses.image_deleted_at` 추가 |
 | V7 | `V7__analysis_async.sql` | `image_analyses.processing_started_at` 추가 |
+| V8 | `V8__user_terms.sql` | `users`에 `terms_agreed_at`(약관 동의 시각), `notification_agreed`(알림 수신 동의) 추가 |
 
-빈 DB와 V2까지 적용된 DB 모두에서 V7까지 적용되는 것을 확인했습니다.
+빈 DB와 V2까지 적용된 DB 모두에서 V8까지 적용되는 것을 확인했습니다.
 
 ## 남은 작업
 
