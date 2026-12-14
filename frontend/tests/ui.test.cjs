@@ -85,8 +85,16 @@ test("회원가입에서 세 항목을 확인하고 약관 동의 후 아이디�
   evaluate('state.signup.email = "reader@example.com"');
   submit("signup");
   assert.equal(evaluate("state.currentView"), "terms");
+  const allTermsCheckbox = () => root.innerHTML.match(/class="all-terms"[^>]*aria-checked="(\w+)"[^>]*>(<span class="term-checkbox[^"]*">)/u);
+  assert.equal(allTermsCheckbox()[1], "false");
   click("toggle-term", { term: "service" });
   click("toggle-term", { term: "privacy" });
+  assert.equal(allTermsCheckbox()[1], "false");
+  assert.equal(allTermsCheckbox()[2], '<span class="term-checkbox">');
+  click("toggle-term", { term: "notification" });
+  assert.equal(allTermsCheckbox()[1], "true");
+  assert.equal(allTermsCheckbox()[2], '<span class="term-checkbox is-checked">');
+  click("toggle-term", { term: "notification" });
   click("complete-signup");
   assert.equal(evaluate("state.currentView"), "home");
   assert.equal(evaluate("state.signup.password"), "");

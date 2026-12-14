@@ -385,13 +385,11 @@ function renderPasswordReset() {
     </section>`;
 }
 
-// 입력값: 약관 선택 여부, 전체 선택 부분 상태 여부
-// 출력값: 약관 체크박스 내부 아이콘 HTML 문자열
-// 기능: 체크, 부분 선택, 미선택 상태를 구분해 표시한다.
-function renderTermCheckbox(isChecked, isPartial = false) {
-  const className = isChecked || isPartial ? "term-checkbox is-checked" : "term-checkbox";
-  const checkedState = isPartial ? "mixed" : String(isChecked);
-  return `<span class="${className}" role="checkbox" aria-checked="${checkedState}">${isPartial ? icon("minus") : isChecked ? icon("check") : ""}</span>`;
+// 입력값: 약관 선택 여부
+// 출력값: 약관 체크박스 HTML 문자열
+// 기능: 선택됐을 때만 체크 표시와 활성 스타일을 적용한다.
+function renderTermCheckbox(isChecked) {
+  return `<span class="${isChecked ? "term-checkbox is-checked" : "term-checkbox"}">${isChecked ? icon("check") : ""}</span>`;
 }
 
 // 입력값: 없음
@@ -409,7 +407,6 @@ function renderTermsDetailDialog() {
 function renderTerms() {
   const selectedCount = Object.values(state.terms).filter(Boolean).length;
   const allChecked = selectedCount === 3;
-  const partiallyChecked = selectedCount > 0 && !allChecked;
   const requiredChecked = state.terms.service && state.terms.privacy;
 
   return `
@@ -423,7 +420,7 @@ function renderTerms() {
       <h2>PLANIT 이용을 위해<br />약관에 동의해 주세요</h2>
 
       <div class="terms-list">
-        <button class="all-terms" type="button" role="checkbox" aria-checked="${partiallyChecked ? "mixed" : allChecked}" data-action="toggle-all-terms">${renderTermCheckbox(allChecked, partiallyChecked)}<strong>전체 동의</strong></button>
+        <button class="all-terms" type="button" role="checkbox" aria-checked="${allChecked}" data-action="toggle-all-terms">${renderTermCheckbox(allChecked)}<strong>전체 동의</strong></button>
 
         <div class="term-row">
           <button class="term-main" type="button" role="checkbox" aria-checked="${state.terms.service}" data-action="toggle-term" data-term="service">${renderTermCheckbox(state.terms.service)}<span><strong>[필수]</strong> 서비스 이용약관</span></button>
