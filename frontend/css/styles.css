@@ -6165,3 +6165,9 @@ textarea {
 .app-shell :where(.wordmark, .primary-button, .danger-button, .delete-outline-button) {
   font-weight: 600 !important;
 }
+
+/* 공유 일정 카드의 제목 줄이 카드 테두리에 붙지 않도록 안쪽 여백을 준다. */
+.group-section:not(.member-list-section):not(.group-info-section) > .group-section-heading {
+  margin-bottom: 0;
+  padding: 18px 18px 6px;
+}
