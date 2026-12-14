@@ -43,6 +43,15 @@ const state = {
   addMenuOpen: false,
   calendarFilter: "all",
   notificationFilter: "all",
+  // 알림 목록은 곧 서버의 /api/notifications 응답으로 바뀐다. isRead는 서버 값으로 그대로 교체할 수 있는 항목 필드다.
+  notifications: [
+    { id: 1, type: "event", section: "오늘", title: "JAVA 수행평가가 10분 뒤 시작해요.", meta: "일정 · 08:50", isRead: false },
+    { id: 2, type: "group", section: "오늘", title: "동아리 멘토링 일정이 변경되었어요.", meta: "그룹 · 오전 11:20", isRead: false },
+    { id: 3, type: "event", section: "오늘", title: "과학 보고서 제출 마감이 오늘이에요.", meta: "일정 · 오전 8:00", isRead: false },
+    { id: 4, type: "event", section: "이번 주", title: "수학 시험이 3일 남았어요.", meta: "일정 · 월요일", isRead: false },
+    { id: 5, type: "group", section: "이번 주", title: "학급 사진 촬영 일정이 추가되었어요.", meta: "그룹 · 월요일", isRead: false },
+    { id: 6, type: "group", section: "이전 알림", title: "프로젝트 중간 점검 일정이 추가되었어요.", meta: "그룹 · 11월 9일", isRead: false },
+  ],
   notificationEnabled: true,
   groupNotificationEnabled: true,
   deadlineNotificationEnabled: true,
@@ -1847,17 +1856,10 @@ function renderProfileEdit() {
 // 출력값: 알림 목록 화면 HTML 문자열
 // 기능: 일정·그룹 알림을 기간별로 보여 주고 유형 필터와 모두 읽음을 제공한다.
 function renderNotifications() {
-  const notifications = [
-    { type: "event", section: "오늘", title: "JAVA 수행평가가 10분 뒤 시작해요.", meta: "일정 · 08:50" },
-    { type: "group", section: "오늘", title: "동아리 멘토링 일정이 변경되었어요.", meta: "그룹 · 오전 11:20" },
-    { type: "event", section: "오늘", title: "과학 보고서 제출 마감이 오늘이에요.", meta: "일정 · 오전 8:00" },
-    { type: "event", section: "이번 주", title: "수학 시험이 3일 남았어요.", meta: "일정 · 월요일" },
-    { type: "group", section: "이번 주", title: "학급 사진 촬영 일정이 추가되었어요.", meta: "그룹 · 월요일" },
-    { type: "group", section: "이전 알림", title: "프로젝트 중간 점검 일정이 추가되었어요.", meta: "그룹 · 11월 9일" },
-  ];
+  const notifications = state.notifications;
   const filtered = state.notificationFilter === "all" ? notifications : notifications.filter((item) => item.type === state.notificationFilter);
   const sections = ["오늘", "이번 주", "이전 알림"];
-  return `<section class="screen notifications-screen"><div class="notifications-scroll"><header><button type="button" data-action="navigate" data-view="home">${icon("back")}</button><button type="button" data-action="mark-all-read">모두 읽음</button></header><h1>알림</h1><div class="segment-control notification-segments"><button class="${state.notificationFilter === "all" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="all">전체</button><button class="${state.notificationFilter === "event" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="event">일정</button><button class="${state.notificationFilter === "group" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="group">그룹</button></div>${sections.map((section) => { const items = filtered.filter((item) => item.section === section); return items.length ? `<section class="notification-section"><h2>${section}</h2><div class="notification-card">${items.map((item) => `<button type="button"><i></i><span><strong>${item.title}</strong><small>${icon(item.type === "group" ? "users" : "bell")}${item.meta}</small></span></button>`).join("")}</div></section>` : ""; }).join("")}</div>${renderBottomNav("")}</section>`;
+  return `<section class="screen notifications-screen"><div class="notifications-scroll"><header><button type="button" data-action="navigate" data-view="home">${icon("back")}</button><button type="button" data-action="mark-all-read" ${state.notifications.some((item) => !item.isRead) ? "" : "disabled"}>모두 읽음</button></header><h1>알림</h1><div class="segment-control notification-segments"><button class="${state.notificationFilter === "all" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="all">전체</button><button class="${state.notificationFilter === "event" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="event">일정</button><button class="${state.notificationFilter === "group" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="group">그룹</button></div>${sections.map((section) => { const items = filtered.filter((item) => item.section === section); return items.length ? `<section class="notification-section"><h2>${section}</h2><div class="notification-card">${items.map((item) => `<button class="${item.isRead ? "is-read" : "is-unread"}" type="button" data-action="read-notification" data-notification-id="${item.id}" aria-label="${item.isRead ? "읽은 알림" : "읽지 않은 알림"}: ${item.title}"><i></i><span><strong>${item.title}</strong><small>${icon(item.type === "group" ? "users" : "bell")}${item.meta}</small></span></button>`).join("")}</div></section>` : ""; }).join("")}</div>${renderBottomNav("")}</section>`;
 }
 
 // 입력값: 제목이나 장소 검색어
@@ -2939,7 +2941,11 @@ function handleClick(event) {
   if (action === "toggle-notification") state.notificationEnabled = !state.notificationEnabled;
   if (action === "toggle-group-notification") state.groupNotificationEnabled = !state.groupNotificationEnabled;
   if (action === "toggle-deadline-notification") state.deadlineNotificationEnabled = !state.deadlineNotificationEnabled;
-  if (action === "mark-all-read") state.notificationFilter = state.notificationFilter;
+  if (action === "mark-all-read") state.notifications.forEach((item) => { item.isRead = true; });
+  if (action === "read-notification") {
+    const notification = state.notifications.find((item) => item.id === Number(target.dataset.notificationId));
+    if (notification) notification.isRead = true;
+  }
   if (action === "logout") {
     state.currentView = "login";
     state.login.password = "";

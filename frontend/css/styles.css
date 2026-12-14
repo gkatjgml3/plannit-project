@@ -6023,6 +6023,20 @@ textarea {
   line-height: 1.4;
 }
 
+.notification-card .is-read i {
+  background: transparent;
+}
+
+.notification-card .is-read strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.notifications-scroll header button:last-child:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .notification-card small {
   display: flex;
   align-items: center;

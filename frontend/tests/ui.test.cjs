@@ -487,3 +487,18 @@ test("개인 일정을 선택한 그룹에만 공유하고 공유를 해제할 �
   assert.match(root.innerHTML, /공유 안 함/u);
   assert.equal(evaluate(`state.groups.some(group => group.eventIds.includes(${id}))`), false);
 });
+
+test("알림은 항목을 눌러 읽음 처리하고 모두 읽음으로 한 번에 처리한다", () => {
+  const { root, evaluate, click } = createApp();
+  click("navigate", { view: "notifications" });
+  const unreadCount = () => (root.innerHTML.match(/class="is-unread"/gu) ?? []).length;
+  assert.equal(unreadCount(), 6);
+  click("read-notification", { notificationId: "1" });
+  assert.equal(unreadCount(), 5);
+  assert.equal(evaluate("state.notifications[0].isRead"), true);
+  click("set-notification-filter", { filter: "group" });
+  click("mark-all-read");
+  assert.equal(evaluate("state.notifications.every((item) => item.isRead)"), true);
+  assert.equal(unreadCount(), 0);
+  assert.match(root.innerHTML, /data-action="mark-all-read" disabled/u);
+});
