@@ -18,7 +18,7 @@ import java.util.Locale;
 import com.planit.analysis.analyzer.AnalyzerResult.CandidateDraft;
 import com.planit.analysis.analyzer.AnalyzerResult.RecurrenceDraft;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -27,13 +27,13 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Google Gemini로 이미지에서 일정 후보를 읽는 {@link ScheduleAnalyzer} 구현. planit.ai.analyzer=gemini일 때만 등록된다.
+ * Google Gemini로 이미지에서 일정 후보를 읽는 {@link ScheduleAnalyzer} 구현. planit.ai.analyzer가 gemini이거나(auto이고 키가 있을 때) 등록된다. 키는 사용자 폴더의 .planit/gemini.local.properties → 환경변수 GEMINI_API_KEY 순으로 찾는다.
  * Gemini 전용 요청·응답 형식(Interactions API, 구조화 출력)은 이 클래스 안에서만 쓰고 {@link AnalyzerResult}로 바꿔 돌려준다.
- * 키(GEMINI_API_KEY)가 없으면 서버가 시작되지 않는다. 이미지 내용, AI 원문 응답, 키는 로그와 예외 메시지에 남기지 않는다.
+ * 이 분석기를 골랐는데 키가 없으면 서버가 시작되지 않는다. 이미지 내용, AI 원문 응답, 키는 로그와 예외 메시지에 남기지 않는다.
  * 오류 코드: 시간 초과 AI_TIMEOUT, 업체 오류(연결 실패·4xx·5xx·할당량 초과) AI_PROVIDER_ERROR, 응답 형식 오류 AI_INVALID_RESPONSE.
  */
 @Component
-@ConditionalOnProperty(name = "planit.ai.analyzer", havingValue = "gemini")
+@Conditional(AnalyzerChoice.GeminiSelected.class)
 public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 
 	private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -58,7 +58,8 @@ public class GeminiScheduleAnalyzer implements ScheduleAnalyzer {
 	public GeminiScheduleAnalyzer(GeminiProperties properties) {
 		if (properties.apiKey() == null || properties.apiKey().isBlank()) {
 			throw new IllegalStateException(
-					"AI_ANALYZER=gemini 이지만 GEMINI_API_KEY 환경변수가 없습니다. 키를 설정하거나 AI_ANALYZER를 fake로 바꾸세요.");
+					"Gemini 키가 없습니다. 사용자 폴더의 .planit/gemini.local.properties에 planit.ai.gemini.api-key=키 한 줄을 넣거나 "
+							+ "환경변수 GEMINI_API_KEY를 설정하세요. (키 없이 개발하려면 AI_ANALYZER를 fake로 두세요.)");
 		}
 		this.properties = properties;
 		this.client = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();

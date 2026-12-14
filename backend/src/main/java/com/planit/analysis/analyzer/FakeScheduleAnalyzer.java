@@ -12,7 +12,7 @@ import java.util.function.Function;
 import com.planit.analysis.analyzer.AnalyzerResult.CandidateDraft;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,10 +21,10 @@ import org.springframework.stereotype.Component;
  * 정해 둔 결과가 없으면 "개발용 예시"라고 표시한 고정 결과를 돌려준다.
  * 실제 DB에서 비동기 처리·실패·재시도를 확인할 수 있도록 지연(planit.ai.fake.delay, AI_FAKE_DELAY)과
  * 처음 N번 실패(planit.ai.fake.fail-first, AI_FAKE_FAIL_FIRST)를 설정할 수 있다. 정해 둔 결과에는 적용하지 않는다.
- * planit.ai.analyzer=fake(기본값)일 때만 등록된다.
+ * planit.ai.analyzer가 fake(기본값)이거나(auto이고 Gemini 키가 없을 때) 등록된다.
  */
 @Component
-@ConditionalOnProperty(name = "planit.ai.analyzer", havingValue = "fake", matchIfMissing = true)
+@Conditional(AnalyzerChoice.FakeSelected.class)
 public class FakeScheduleAnalyzer implements ScheduleAnalyzer {
 
 	static final String SAMPLE_WARNING = "개발용 가짜 분석기가 만든 예시 결과입니다. 실제 이미지 내용이 아닙니다.";
