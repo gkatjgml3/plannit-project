@@ -60,14 +60,24 @@ public final class ApiExamples {
 	public static final String VERSION_CONFLICT = """
 			{"code": "EVENT_VERSION_CONFLICT", "message": "다른 곳에서 먼저 수정되었습니다. 현재 값을 확인한 뒤 다시 시도하세요.",
 			 "current": {"id": 10, "title": "다른 사람이 바꾼 제목", "version": 1, "...": "일정 전체 값"}}""";
+	public static final String SHARES_REQUEST = """
+			{"teamIds": [3, 5]}""";
+	public static final String SHARES = """
+			{"teamIds": [3, 5]}""";
 	public static final String SETTINGS_REQUEST = """
 			{"hidden": false, "reminderAt": "2026-11-02T08:30:00+09:00", "personalMemo": "숙제 챙기기"}""";
 
 	// ---------- 팀 ----------
 	public static final String TEAM_REQUEST = """
-			{"name": "1학년 3반"}""";
+			{"name": "1학년 3반", "description": "수행평가 일정을 같이 챙겨요", "color": "blue"}""";
 	public static final String TEAM = """
-			{"id": 3, "name": "1학년 3반", "myRole": "OWNER", "createdAt": "2026-10-24T01:00:00Z"}""";
+			{"id": 3, "name": "1학년 3반", "description": "수행평가 일정을 같이 챙겨요", "color": "blue",
+			 "inviteCode": "PLN-7K2M9QXA", "myRole": "OWNER", "createdAt": "2026-10-24T01:00:00Z"}""";
+	public static final String JOIN_REQUEST = """
+			{"code": "PLN-7K2M9QXA"}""";
+	public static final String TEAM_JOINED = """
+			{"id": 3, "name": "1학년 3반", "description": "수행평가 일정을 같이 챙겨요", "color": "blue",
+			 "inviteCode": "PLN-7K2M9QXA", "myRole": "MEMBER", "createdAt": "2026-10-24T01:00:00Z"}""";
 	public static final String MEMBER_REQUEST = """
 			{"email": "friend@example.com"}""";
 	public static final String MEMBER = """

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -46,11 +47,14 @@ public class EventService {
 	private final EventChecklistItemRepository checklistItems;
 	private final TeamMemberRepository members;
 	private final NotificationService notifications;
+	private final EventShareRepository shares;
 	private final TransactionTemplate tx;
 
 	public EventService(EventRepository events, EventUserSettingRepository settings,
 			EventChecklistItemRepository checklistItems, TeamMemberRepository members,
-			NotificationService notifications, PlatformTransactionManager transactionManager) {
+			NotificationService notifications, EventShareRepository shares,
+			PlatformTransactionManager transactionManager) {
+		this.shares = shares;
 		this.events = events;
 		this.settings = settings;
 		this.checklistItems = checklistItems;
@@ -165,18 +169,28 @@ public class EventService {
 				.findByEventIdInOrderByEventIdAscSortOrderAsc(ids)
 				.stream().collect(Collectors.groupingBy(EventChecklistItem::getEventId));
 
+		Map<Long, List<Long>> sharedTeamsByEvent = shares.findByIdEventIdIn(ids).stream()
+				.collect(Collectors.groupingBy(EventShare::getEventId,
+						Collectors.mapping(EventShare::getTeamId, Collectors.toList())));
+		Set<Long> myTeamIds = sharedTeamsByEvent.isEmpty() ? Set.of()
+				: members.findByIdUserId(userId).stream().map(TeamMember::getTeamId).collect(Collectors.toSet());
+
 		List<EventResponse> result = new ArrayList<>();
 		for (Event event : found) {
 			EventUserSetting setting = settingByEvent.get(event.getId());
 			List<EventChecklistItem> checklist = checklistByEvent.getOrDefault(event.getId(), List.of());
+			boolean sharedToMe = !event.isTeamEvent() && !event.getCreatedBy().equals(userId);
+			List<Long> sharedTeamIds = visibleShareTeamIds(sharedTeamsByEvent.getOrDefault(event.getId(), List.of()),
+					sharedToMe, myTeamIds);
 			RecurrenceRule rule = event.getRecurrence();
 			if (rule == null) {
-				result.add(EventResponse.of(event, setting, checklist));
+				result.add(EventResponse.of(event, setting, checklist).withShares(sharedToMe, sharedTeamIds));
 				continue;
 			}
 			for (RecurrenceRule.Occurrence occurrence : rule.expand(event.getStartsAt(), event.getEndsAt(),
 					ZoneId.of(event.getTimezone()), start, end)) {
-				result.add(EventResponse.ofOccurrence(event, setting, checklist, occurrence));
+				result.add(EventResponse.ofOccurrence(event, setting, checklist, occurrence)
+						.withShares(sharedToMe, sharedTeamIds));
 			}
 		}
 		result.sort(Comparator.comparing((EventResponse r) -> r.startsAt().toInstant()).thenComparing(EventResponse::id));
@@ -263,14 +277,19 @@ public class EventService {
 		if (!Objects.equals(previousReminder, reminderAt)) {
 			notifications.reminderChanged(eventId, userId, reminderAt);
 		}
-		return EventResponse.of(event, settings.save(setting), checklistItems.findByEventIdOrderBySortOrder(eventId));
+		return withShareInfo(
+				EventResponse.of(event, settings.save(setting), checklistItems.findByEventIdOrderBySortOrder(eventId)),
+				event, userId);
 	}
 
-	/** 볼 수 없는 일정은 존재 여부도 알려주지 않도록 404로 응답한다. */
-	private Event findVisible(Long userId, Long eventId) {
+	/**
+	 * 볼 수 없는 일정은 존재 여부도 알려주지 않도록 404로 응답한다.
+	 * 개인 일정은 만든 사람과, 그 일정이 공유된 그룹에 지금 속한 사람이 볼 수 있다(후자는 읽기 전용).
+	 */
+	Event findVisible(Long userId, Long eventId) {
 		return events.findByIdAndDeletedAtIsNull(eventId)
 				.filter(e -> e.isTeamEvent() ? members.isMember(e.getTeamId(), userId)
-						: e.getCreatedBy().equals(userId))
+						: e.getCreatedBy().equals(userId) || shares.isSharedToMember(e.getId(), userId))
 				.orElseThrow(() -> ApiException.notFound("EVENT_NOT_FOUND", "일정을 찾을 수 없습니다."));
 	}
 
@@ -288,8 +307,26 @@ public class EventService {
 	}
 
 	private EventResponse toResponse(Event event, Long userId) {
-		return EventResponse.of(event, settings.findSetting(event.getId(), userId).orElse(null),
-				checklistItems.findByEventIdOrderBySortOrder(event.getId()));
+		return withShareInfo(EventResponse.of(event, settings.findSetting(event.getId(), userId).orElse(null),
+				checklistItems.findByEventIdOrderBySortOrder(event.getId())), event, userId);
+	}
+
+	/** 입력값: 응답, 일정, 보는 사람 / 출력값: 공유 정보를 채운 응답 / 기능: 개인 일정의 공유 여부와 그룹을 알려 준다. */
+	private EventResponse withShareInfo(EventResponse response, Event event, Long userId) {
+		if (event.isTeamEvent()) {
+			return response;
+		}
+		boolean sharedToMe = !event.getCreatedBy().equals(userId);
+		List<Long> teamIds = shares.findByIdEventId(event.getId()).stream().map(EventShare::getTeamId).toList();
+		Set<Long> myTeamIds = sharedToMe
+				? members.findByIdUserId(userId).stream().map(TeamMember::getTeamId).collect(Collectors.toSet())
+				: Set.of();
+		return response.withShares(sharedToMe, visibleShareTeamIds(teamIds, sharedToMe, myTeamIds));
+	}
+
+	/** 만든 사람에게는 공유 그룹 전체, 공유받은 사람에게는 내가 속한 그룹만 오름차순으로 돌려준다. */
+	private static List<Long> visibleShareTeamIds(List<Long> teamIds, boolean sharedToMe, Set<Long> myTeamIds) {
+		return teamIds.stream().filter(id -> !sharedToMe || myTeamIds.contains(id)).sorted().toList();
 	}
 
 	private void saveChecklist(Long eventId, List<String> checklist) {

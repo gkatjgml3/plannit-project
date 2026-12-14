@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.planit.event.Event;
 import com.planit.event.EventRepository;
+import com.planit.event.EventShareRepository;
 import com.planit.team.TeamMemberRepository;
 
 import org.slf4j.Logger;
@@ -28,17 +29,19 @@ public class NotificationDispatcher {
 	private final NotificationSender sender;
 	private final EventRepository events;
 	private final TeamMemberRepository members;
+	private final EventShareRepository eventShares;
 	private final int maxAttempts;
 	private final Duration retryBackoff;
 
 	public NotificationDispatcher(NotificationRepository notifications, NotificationSender sender,
-			EventRepository events, TeamMemberRepository members,
+			EventRepository events, TeamMemberRepository members, EventShareRepository eventShares,
 			@Value("${planit.notifications.max-attempts:5}") int maxAttempts,
 			@Value("${planit.notifications.retry-backoff:1m}") Duration retryBackoff) {
 		this.notifications = notifications;
 		this.sender = sender;
 		this.events = events;
 		this.members = members;
+		this.eventShares = eventShares;
 		this.maxAttempts = maxAttempts;
 		this.retryBackoff = retryBackoff;
 	}
@@ -83,7 +86,8 @@ public class NotificationDispatcher {
 		if (event.isTeamEvent()) {
 			return members.isMember(event.getTeamId(), notification.getUserId());
 		}
-		return event.getCreatedBy().equals(notification.getUserId());
+		return event.getCreatedBy().equals(notification.getUserId())
+				|| eventShares.isSharedToMember(event.getId(), notification.getUserId());
 	}
 
 }

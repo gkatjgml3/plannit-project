@@ -22,7 +22,7 @@ Spring Boot 4 · Java 17 · PostgreSQL · Flyway · JWT(액세스 + 리프레시
 - `gradlew bootRun`은 `SPRING_PROFILES_ACTIVE`를 따로 주지 않으면 **local 프로필**로 실행합니다. local 프로필에는 내 컴퓨터용 DB 계정(`planit`/`planit`)과 고정 JWT 키가 들어 있고 API 문서가 열립니다.
 - **운영**은 빌드한 jar를 기본 프로필(프로필 없음)로 실행합니다. 기본 프로필에는 비밀값 기본값이 없어서 `DB_URL`·`DB_USERNAME`·`DB_PASSWORD`·`JWT_SECRET`이 없으면 서버가 시작되지 않습니다.
 - **dev 프로필**(`SPRING_PROFILES_ACTIVE=dev`)은 공용 개발 서버용입니다. 비밀값은 운영처럼 환경변수로 받고 API 문서만 엽니다.
-- 서버가 시작되면 Flyway가 `src/main/resources/db/migration`의 SQL로 테이블을 만들고, JPA는 엔티티와 테이블이 맞는지만 검사합니다(`ddl-auto: validate`). 테이블을 바꿀 때는 이미 적용된 파일을 고치지 말고 `V8__설명.sql`처럼 새 파일을 추가하세요.
+- 서버가 시작되면 Flyway가 `src/main/resources/db/migration`의 SQL로 테이블을 만들고, JPA는 엔티티와 테이블이 맞는지만 검사합니다(`ddl-auto: validate`). 테이블을 바꿀 때는 이미 적용된 파일을 고치지 말고 `V13__설명.sql`처럼 새 파일을 추가하세요.
 
 > 프로젝트가 OneDrive 폴더 안에 있으면 `build/` 파일이 잠겨 `Unable to delete directory ... build` 오류로 빌드가 실패할 수 있습니다. 코드 문제가 아니므로 `build` 폴더를 지운 뒤 다시 실행하세요.
 
@@ -82,9 +82,12 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | GET | `/api/events/{id}` | 일정 하나 조회 (반복 일정은 원본) |
 | PUT | `/api/events/{id}` | 일정 수정 (`version` 필수, 전체 교체) |
 | DELETE | `/api/events/{id}` | 일정 삭제 |
+| GET | `/api/events/{id}/shares` | 이 개인 일정이 공유된 그룹 `{teamIds}` (만든 사람만) |
+| PUT | `/api/events/{id}/shares` | 공유할 그룹 목록을 통째로 교체 `{teamIds: [...]}` (만든 사람만) |
 | PUT | `/api/events/{id}/settings` | 나에게만 적용되는 설정 `{hidden, reminderAt, personalMemo}` |
-| POST | `/api/teams` | 팀 생성 (만든 사람이 팀장) |
-| GET | `/api/teams` | 내가 속한 팀 |
+| POST | `/api/teams` | 팀 생성 `{name, description?, color?}` (만든 사람이 팀장, 초대 코드 발급) |
+| GET | `/api/teams` | 내가 속한 팀 (`description`, `color`, `inviteCode` 포함) |
+| POST | `/api/teams/join` | 초대 코드로 일반 팀원으로 참여 `{code}` |
 | POST | `/api/teams/{teamId}/members` | 팀원 추가 `{email}` (팀장만) |
 | GET | `/api/teams/{teamId}/members` | 팀원 목록 |
 | DELETE | `/api/teams/{teamId}/members/{userId}` | 본인 탈퇴 또는 팀장이 내보내기 |
@@ -142,6 +145,21 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 - **중복 저장 방지**: `Idempotency-Key`(100자 이하)를 보내면 같은 키·같은 내용의 재시도는 처음 만든 일정을 200으로 돌려줍니다. 같은 키를 다른 내용(제목·시각·시간대·설명·장소·준비물·반복·분류·종일·개인/팀 중 하나라도 다름)에 쓰면 `409 IDEMPOTENCY_KEY_REUSED`. 비교는 요청 지문(SHA-256)으로 합니다. 분류가 `PERSONAL`이고 종일이 아니면 지문에 더하지 않아서, 분류·종일 도입 전에 저장된 지문과 값이 같습니다.
 - **권한**: 개인 일정은 만든 사람만 보고 고칩니다. 팀 일정은 팀원 모두 보고, 만든 사람과 팀장만 고칩니다. 볼 수 없는 일정은 404, 팀원이 아닌 사람의 팀 API 요청은 403입니다.
 - **동시 수정**: 수정할 때 보낸 `version`이 현재와 다르거나 같은 version으로 동시에 수정되면 `409 EVENT_VERSION_CONFLICT`와 현재 값(`current`)을 돌려줍니다(`events.version` 낙관적 잠금).
+
+### 그룹: 초대 코드, 설명·색상
+
+- 팀에는 `description`(선택, 최대 200자)과 `color`(`violet`·`blue`·`green`·`orange`·`pink`·`yellow`, 기본 `violet`, 대소문자 무관, 틀리면 `400 INVALID_COLOR`)가 있습니다.
+- 팀을 만들 때 `PLN-` 뒤에 영문 대문자·숫자 8자인 **고유한 초대 코드**(`inviteCode`)가 발급됩니다. 팀 API 응답은 팀원에게만 가므로 코드도 팀원(일반 팀원 포함)만 봅니다. 초대 코드 기능 이전에 만든 팀은 코드가 비어 있다가 팀원이 `GET /api/teams`를 부르면 그때 발급됩니다.
+- `POST /api/teams/join {code}`: 코드(앞뒤 공백·대소문자 무시)로 **일반 팀원(MEMBER)** 으로 참여하고 `201`과 팀을 돌려줍니다. 없는 코드는 `404 TEAM_CODE_NOT_FOUND`, 이미 팀원(팀장 포함)이면 `409 ALREADY_TEAM_MEMBER`입니다. 기존 `POST /api/teams/{teamId}/members {email}`는 그대로입니다.
+- **무작정 대입 방지**: 한 사용자가 10분 안에 **틀린 코드를 5번** 입력하면 그 뒤로는 맞는 코드를 보내도 `429 TOO_MANY_JOIN_ATTEMPTS`로 막고, 가장 오래된 실패로부터 10분이 지나면 풀립니다. 성공·이미 팀원(409)은 틀린 시도로 세지 않습니다. 횟수·기간은 `planit.teams.join-max-failures`, `join-failure-window`입니다. 기록은 서버 메모리에만 있어서 서버를 다시 켜면 비워지고, 서버가 여러 대면 대수만큼 시도할 수 있습니다(간단한 방어). 코드 공간은 36^8(약 2.8조)이라 하루 5번 시도로는 사실상 맞출 수 없습니다.
+
+### 일정 공유(개인 일정 → 여러 그룹)
+
+- `PUT /api/events/{id}/shares {teamIds: [...]}`로 공유할 그룹 목록을 **통째로** 바꿉니다(빈 목록이면 공유 해제, 중복 id는 하나로 봄, 최대 50개). `GET /api/events/{id}/shares`는 `{teamIds}`(오름차순)를 돌려줍니다.
+- 일정을 복사하지 않고 `event_shares(event_id, team_id)`에 연결만 저장합니다.
+- **일정을 만든 사람만** 조회·변경할 수 있고(다른 사람은 `403 NOT_EVENT_EDITOR`), **내가 속한 그룹에만** 공유할 수 있습니다(하나라도 아니면 `403 NOT_TEAM_MEMBER`이고 아무것도 바뀌지 않음). 팀 일정은 공유할 수 없습니다(`400 TEAM_EVENT_NOT_SHAREABLE`).
+- 공유받은 그룹의 팀원에게는 `GET /api/events` 결과에 그 일정이 **읽기 전용**으로 나옵니다. 응답의 `sharedToMe`가 `true`이고, `sharedTeamIds`에는 일정을 만든 사람에게는 공유 중인 그룹 전체, 공유받은 사람에게는 **내가 속한** 그룹만 들어 있습니다(다른 그룹은 알려 주지 않음). 공유받은 사람이 수정·삭제하면 `403 NOT_EVENT_EDITOR`이고, 한 건 조회(`GET /api/events/{id}`)와 나에게만 적용되는 설정(숨김·알림·메모)은 쓸 수 있습니다.
+- 그룹을 떠나면 그 그룹에 공유된 일정이 보이지 않습니다. 떠난 사람이 **만든** 일정의 그 그룹 공유는 지워지고, 다시 들어와도 자동으로 되살아나지 않습니다. 일정을 지우면 공유받은 사람의 캘린더에서도 사라집니다.
 
 ### 알림
 
@@ -228,8 +246,10 @@ AI 제공 업체는 아직 정하지 않았습니다(`[미정]`). 분석은 교�
 | V7 | `V7__analysis_async.sql` | `image_analyses.processing_started_at` 추가 |
 | V8 | `V8__user_terms.sql` | `users`에 `terms_agreed_at`(약관 동의 시각), `notification_agreed`(알림 수신 동의) 추가 |
 | V9 | `V9__event_category_all_day.sql` | `events`에 `category`(기본 `PERSONAL`, 검사 제약), `all_day`(기본 `false`) 추가 |
+| V10 | `V10__team_profile_and_invite_code.sql` | `teams`에 `description`, `color`(기본 `violet`, 검사 제약), `invite_code`(고유) 추가 |
+| V11 | `V11__event_shares.sql` | 일정 공유 연결 테이블 `event_shares(event_id, team_id)` 생성 |
 
-빈 DB와 V2까지 적용된 DB 모두에서 V9까지 적용되는 것을 확인했습니다.
+빈 DB와 V2까지 적용된 DB 모두에서 V11까지 적용되는 것을 확인했습니다.
 
 ## 남은 작업
 

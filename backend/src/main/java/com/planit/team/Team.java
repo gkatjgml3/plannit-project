@@ -22,6 +22,17 @@ public class Team {
 	@Column(nullable = false, length = 100)
 	private String name;
 
+	@Column(length = 200)
+	private String description;
+
+	/** violet·blue·green·orange·pink·yellow 중 하나. */
+	@Column(nullable = false, length = 10)
+	private String color = "violet";
+
+	/** 팀원에게만 보여 주는 초대 코드(PLN-XXXXXXXX). 이 기능 이전에 만든 팀은 처음 조회될 때 채운다. */
+	@Column(name = "invite_code", length = 12, unique = true)
+	private String inviteCode;
+
 	@Column(name = "created_by", nullable = false)
 	private Long createdBy;
 
@@ -34,9 +45,16 @@ public class Team {
 	protected Team() {
 	}
 
-	public Team(String name, Long createdBy) {
+	public Team(String name, String description, String color, String inviteCode, Long createdBy) {
 		this.name = name;
+		this.description = description;
+		this.color = color;
+		this.inviteCode = inviteCode;
 		this.createdBy = createdBy;
+	}
+
+	public void assignInviteCode(String inviteCode) {
+		this.inviteCode = inviteCode;
 	}
 
 	@PrePersist
@@ -56,6 +74,18 @@ public class Team {
 
 	public String getName() {
 		return name;
+	}
+
+	public String getDescription() {
+		return description;
+	}
+
+	public String getColor() {
+		return color;
+	}
+
+	public String getInviteCode() {
+		return inviteCode;
 	}
 
 	public Long getCreatedBy() {

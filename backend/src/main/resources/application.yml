@@ -56,6 +56,10 @@ planit:
     # 확정되지 않은 분석의 원본 이미지를 보관하는 기간
     retention: ${IMAGE_RETENTION:7d}
     cleanup-interval: 1h
+  teams:
+    # 초대 코드로 참여할 때 틀린 코드를 이 횟수만큼 입력하면 그 기간 동안 그 사용자의 참여 시도를 막는다.
+    join-max-failures: 5
+    join-failure-window: 10m
   notifications:
     sender: log
     max-attempts: 5

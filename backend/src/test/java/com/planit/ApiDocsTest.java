@@ -48,7 +48,8 @@ class ApiDocsTest {
 					"/api/teams/{teamId}/members", "/api/teams/{teamId}/members/{userId}", "/api/teams/{teamId}/events",
 					"/api/analyses", "/api/analyses/{id}", "/api/analyses/{id}/candidates/{candidateId}",
 					"/api/analyses/{id}/confirm", "/api/analyses/{id}/retry", "/api/notifications",
-					"/api/notifications/{id}/read", "/api/users/me");
+					"/api/notifications/{id}/read", "/api/users/me",
+					"/api/events/{id}/shares", "/api/teams/join");
 
 			int operations = 0;
 			for (var path : paths.entrySet()) {
@@ -65,8 +66,8 @@ class ApiDocsTest {
 					assertThat(examples.size() + namedExamples.size()).as(where + " 응답 예시").isPositive();
 				}
 			}
-			// 상태 1 + 인증 4 + 사용자 1 + 일정 6 + 팀 6 + 분석 5 + 알림 2
-			assertThat(operations).isEqualTo(25);
+			// 상태 1 + 인증 4 + 사용자 1 + 일정 8 + 팀 7 + 분석 5 + 알림 2
+			assertThat(operations).isEqualTo(28);
 
 			assertThat((String) JsonPath.read(json, "$.components.securitySchemes.bearerAuth.scheme")).isEqualTo("bearer");
 			// 인증 API는 토큰 없이 호출한다.
