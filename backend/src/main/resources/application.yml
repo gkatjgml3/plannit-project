@@ -71,5 +71,8 @@ planit:
     retry-backoff: 1m
     batch-size: 50
     dispatch-interval: 30s
+  demo:
+    # 데모 데이터(local 프로필에서만 동작). 기본은 꺼짐이며 application-local.yml이 켠다.
+    enabled: false
   scheduling:
     enabled: true

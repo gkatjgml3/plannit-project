@@ -48,6 +48,7 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 | `JWT_REFRESH_TOKEN_TTL` | `14d` | 리프레시 토큰 유효 시간 |
 | `CORS_ALLOWED_ORIGINS` | 운영·dev: 비어 있음(허용 안 함) / local: `http://localhost:4173,http://127.0.0.1:4173` | 브라우저에서 `/api/**`·`/health`를 호출할 수 있는 주소(쉼표로 구분) |
 | `AI_ANALYZER` | `fake` | 사용할 AI 분석기: `fake`(개발·테스트용) 또는 `gemini` |
+| `DEMO_DATA_ENABLED` | local: `true` / 그 밖: 동작 안 함 | local 프로필에서 시작할 때 데모 데이터를 만든다. 끄려면 `false` |
 | `GEMINI_API_KEY` | 없음 | `AI_ANALYZER=gemini`일 때 **필수**(Google AI Studio 키). 없으면 서버가 시작되지 않음 |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | 사용할 Gemini 모델 |
 | `GEMINI_TIMEOUT` | `30s` | Gemini 호출 한 번의 제한 시간. 넘으면 `AI_TIMEOUT` |
@@ -272,6 +273,15 @@ local·dev 프로필에서 서버를 띄우면 열립니다. 운영(기본) 프�
 
 - 분석은 만든 사람만 조회·수정·확정·재시도할 수 있습니다. 같은 팀원이라도 다른 사람에게는 `404 ANALYSIS_NOT_FOUND`입니다.
 - 로그에는 분석 id와 오류 코드만 남깁니다. 이미지 내용, 저장 키, AI 원문 응답, API 키는 남기지 않습니다.
+
+## 데모 데이터(local 프로필 전용)
+
+`gradlew bootRun`(local 프로필)으로 서버를 처음 띄우면 시연용 데이터를 한 번 만듭니다(`planit.demo.enabled`, 환경변수 `DEMO_DATA_ENABLED`로 끌 수 있음). 데모 계정이 이미 있으면 건너뛰므로 다시 띄워도 중복되지 않습니다. **운영·dev 프로필에서는 이 코드가 아예 등록되지 않고**(`@Profile("local")`), local이어도 설정이 꺼져 있으면 동작하지 않습니다(테스트로 확인). 비밀번호가 코드에 있는 로컬 시연 전용 계정이므로 운영 DB에서 쓰면 안 됩니다.
+
+- 계정: `demo` / `demo1234!`(김데모), `friend` / `demo1234!`(이친구). 아이디나 이메일(`demo@demo.planit`, `friend@demo.planit`)로 로그인합니다. 둘 다 학교 `한국고등학교`, 학년 `2학년`이 들어 있습니다.
+- demo의 개인 일정(2026-12-16~31): 과학 수행평가·영어 발표(과제, 준비물 포함), PLANIT 시연 리허설, 코딩 동아리(그룹, 매주 수요일 반복), 겨울방학식·성탄절 연휴(12/25~26)·연말 가족 모임(종일).
+- 그룹 `2학년 3반 프로젝트팀`(파랑): demo가 팀장, friend가 초대 코드로 참여. demo의 "팀 프로젝트 발표 준비"(12/18)가 이 그룹에 공유되어 friend에게 읽기 전용으로 보이고, friend가 만든 그룹 일정 "팀 스터디 모임"(12/20)이 있습니다.
+- demo의 시간표: 프론트 `state.timetable` 예시와 같은 33개 수업, 교시 시간(방과후 8교시 포함), 점심시간, 조회·청소·종례.
 
 ## Flyway 마이그레이션 기록
 
