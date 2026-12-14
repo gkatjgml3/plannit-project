@@ -70,6 +70,14 @@ test("회원가입에서 세 항목을 확인하고 약관 동의 후 아이디�
   const fields = [...root.innerHTML.matchAll(/<input\b[^>]*\bname="([^"]+)"/gu)].map((match) => match[1]);
   assert.deepEqual(fields, ["username", "email", "password"]);
   assert.doesNotMatch(root.innerHTML, /학교|학년|비밀번호 확인/u);
+  assert.doesNotMatch(root.innerHTML, /고등학생 기준/u);
+  const metRules = () => [...root.innerHTML.matchAll(/<li data-rule="(\w+)" class="is-met"/gu)].map((match) => match[1]);
+  assert.deepEqual(metRules(), []);
+  evaluate('state.signup.password = "abc"; renderApp();');
+  assert.deepEqual(metRules(), ["letter"]);
+  evaluate('state.signup.password = "abc12345"; renderApp();');
+  assert.deepEqual(metRules(), ["letter", "number", "length"]);
+  evaluate('state.signup.password = "";');
   evaluate('state.signup = { username: "reader", email: "invalid-address", password: "sample123" }');
   submit("signup");
   assert.equal(evaluate("state.currentView"), "signup");
@@ -77,8 +85,16 @@ test("회원가입에서 세 항목을 확인하고 약관 동의 후 아이디�
   evaluate('state.signup.email = "reader@example.com"');
   submit("signup");
   assert.equal(evaluate("state.currentView"), "terms");
+  const allTermsCheckbox = () => root.innerHTML.match(/class="all-terms"[^>]*aria-checked="(\w+)"[^>]*>(<span class="term-checkbox[^"]*">)/u);
+  assert.equal(allTermsCheckbox()[1], "false");
   click("toggle-term", { term: "service" });
   click("toggle-term", { term: "privacy" });
+  assert.equal(allTermsCheckbox()[1], "false");
+  assert.equal(allTermsCheckbox()[2], '<span class="term-checkbox">');
+  click("toggle-term", { term: "notification" });
+  assert.equal(allTermsCheckbox()[1], "true");
+  assert.equal(allTermsCheckbox()[2], '<span class="term-checkbox is-checked">');
+  click("toggle-term", { term: "notification" });
   click("complete-signup");
   assert.equal(evaluate("state.currentView"), "home");
   assert.equal(evaluate("state.signup.password"), "");
@@ -117,7 +133,7 @@ test("홈은 기기 날짜의 마감과 시간순 일정을 보여 주며 고른
   click("navigate", { view: "home" });
   assert.match(root.innerHTML, /<h1>10월 23일 금요일<\/h1>/u);
   assert.match(root.innerHTML, /안녕하세요, 서희님!/u);
-  assert.match(root.innerHTML, /오늘의 일정/u);
+  assert.match(root.innerHTML, /오늘 일정/u);
   assert.match(root.innerHTML, /영어 과제 제출/u);
   assert.match(root.innerHTML, /23:59까지/u);
   assert.match(root.innerHTML, /schedule-card is-class/u);
@@ -470,4 +486,58 @@ test("개인 일정을 선택한 그룹에만 공유하고 공유를 해제할 �
   click("confirm-share-groups");
   assert.match(root.innerHTML, /공유 안 함/u);
   assert.equal(evaluate(`state.groups.some(group => group.eventIds.includes(${id}))`), false);
+});
+
+test("알림은 항목을 눌러 읽음 처리하고 모두 읽음으로 한 번에 처리한다", () => {
+  const { root, evaluate, click } = createApp();
+  click("navigate", { view: "notifications" });
+  const unreadCount = () => (root.innerHTML.match(/class="is-unread"/gu) ?? []).length;
+  assert.equal(unreadCount(), 6);
+  click("read-notification", { notificationId: "1" });
+  assert.equal(unreadCount(), 5);
+  assert.equal(evaluate("state.notifications[0].isRead"), true);
+  click("set-notification-filter", { filter: "group" });
+  click("mark-all-read");
+  assert.equal(evaluate("state.notifications.every((item) => item.isRead)"), true);
+  assert.equal(unreadCount(), 0);
+  assert.match(root.innerHTML, /data-action="mark-all-read" disabled/u);
+});
+
+test("시간표의 + 버튼은 사진으로 추가와 직접 입력 메뉴를 열고 각각의 화면으로 이동한다", () => {
+  const { root, evaluate, click } = createApp();
+  evaluate(`state.timetable.push({ id: 9, day: "월", period: 1, title: "국어", color: "pink" })`);
+  click("navigate", { view: "timetable" });
+  assert.match(root.innerHTML, /id="timetable-add-options"[^>]* hidden/u);
+  click("toggle-add-menu");
+  assert.doesNotMatch(root.innerHTML, /id="timetable-add-options"[^>]* hidden/u);
+  assert.match(root.innerHTML, /사진으로 추가/u);
+
+  click("open-timetable-import");
+  assert.equal(evaluate("state.currentView"), "timetableImport");
+  assert.equal(evaluate("state.addMenuOpen"), false);
+  click("close-timetable-import");
+  assert.equal(evaluate("state.currentView"), "timetable");
+  assert.match(root.innerHTML, /id="timetable-add-options"[^>]* hidden/u);
+
+  click("toggle-add-menu");
+  click("add-class");
+  assert.equal(evaluate("state.classEditorOpen"), true);
+  assert.equal(evaluate("state.addMenuOpen"), false);
+  assert.doesNotMatch(root.innerHTML, /timetable-add-menu/u);
+  click("close-class-editor");
+  assert.match(root.innerHTML, /timetable-add-menu/u);
+});
+
+test("설정의 동작 없는 행은 표시용으로 바꾸고 준비 중인 항목은 안내 토스트를 보여 준다", () => {
+  const { root, evaluate, click, timers } = createApp();
+  click("navigate", { view: "settings" });
+  assert.equal((root.innerHTML.match(/settings-row is-static/gu) ?? []).length, 5);
+  assert.equal((root.innerHTML.match(/data-action="show-coming-soon"/gu) ?? []).length, 4);
+  assert.doesNotMatch(root.innerHTML, /data-action="noop"/u);
+  assert.doesNotMatch(root.innerHTML, /class="toast"/u);
+  click("show-coming-soon");
+  assert.match(root.innerHTML, /class="toast" role="status">준비 중이에요/u);
+  timers.at(-1)();
+  assert.equal(evaluate("state.toast"), "");
+  assert.doesNotMatch(root.innerHTML, /class="toast"/u);
 });

@@ -4,6 +4,22 @@ const deviceToday = new Date();
 const deviceTodayKey = toDateKey(deviceToday.getFullYear(), deviceToday.getMonth() + 1, deviceToday.getDate());
 const defaultAfterSchoolPeriod = Object.freeze({ period: 8, label: "방과후", start: "16:10", end: "17:00", isAfterSchool: true });
 const timetableWeekdays = ["월", "화", "수", "목", "금"];
+// 새로고침 뒤에 그대로 다시 열 수 있는 화면과 주소 해시 이름
+const restorableViewHashes = Object.freeze({
+  home: "home", timetable: "timetable", calendar: "calendar", my: "my", settings: "settings",
+  notifications: "notifications", groups: "groups", termsInfo: "terms-info",
+});
+// api.js가 불러와졌을 때만 서버 연동 모드로 동작한다. 테스트처럼 api.js 없이 불러오면 기존 로컬 동작을 그대로 쓴다.
+// 서버 주소는 window.PLANIT_API_BASE로 바꿀 수 있고 fetch도 window.fetch를 바꿔 끼울 수 있다.
+const planitApi = window.PlanitApi ?? null;
+const serverMappers = planitApi?.mappers ?? null;
+const api = planitApi ? planitApi.createApiClient({
+  baseUrl: window.PLANIT_API_BASE || planitApi.defaultBaseUrl,
+  storage: window.localStorage,
+  fetchImpl: (...args) => window.fetch(...args),
+  FormDataImpl: window.FormData,
+  onAuthLost: handleAuthLost,
+}) : null;
 
 const state = {
   currentView: "login",
@@ -22,12 +38,21 @@ const state = {
     confirmed: false,
   },
   profile: {
+    id: null,
     username: "",
     name: "",
     email: "",
     school: "",
     grade: "",
   },
+  // 서버 연동 상태: 시작 복원 중 여부, 진행 중인 요청 수, 화면 위 안내 줄의 오류와 다시 시도 작업, 폼별 오류 문구
+  booting: false,
+  hashReady: false,
+  dataStatus: { loading: 0, error: "" },
+  retryTask: null,
+  authError: "",
+  signupError: "",
+  eventWindowCenter: "",
   passwordVisibility: {
     login: false,
     signup: false,
@@ -41,8 +66,18 @@ const state = {
   selectedDate: deviceTodayKey,
   homeFilter: "all",
   addMenuOpen: false,
+  toast: "",
   calendarFilter: "all",
   notificationFilter: "all",
+  // 알림 목록은 곧 서버의 /api/notifications 응답으로 바뀐다. isRead는 서버 값으로 그대로 교체할 수 있는 항목 필드다.
+  notifications: [
+    { id: 1, type: "event", section: "오늘", title: "JAVA 수행평가가 10분 뒤 시작해요.", meta: "일정 · 08:50", isRead: false },
+    { id: 2, type: "group", section: "오늘", title: "동아리 멘토링 일정이 변경되었어요.", meta: "그룹 · 오전 11:20", isRead: false },
+    { id: 3, type: "event", section: "오늘", title: "과학 보고서 제출 마감이 오늘이에요.", meta: "일정 · 오전 8:00", isRead: false },
+    { id: 4, type: "event", section: "이번 주", title: "수학 시험이 3일 남았어요.", meta: "일정 · 월요일", isRead: false },
+    { id: 5, type: "group", section: "이번 주", title: "학급 사진 촬영 일정이 추가되었어요.", meta: "그룹 · 월요일", isRead: false },
+    { id: 6, type: "group", section: "이전 알림", title: "프로젝트 중간 점검 일정이 추가되었어요.", meta: "그룹 · 11월 9일", isRead: false },
+  ],
   notificationEnabled: true,
   groupNotificationEnabled: true,
   deadlineNotificationEnabled: true,
@@ -183,8 +218,9 @@ const state = {
 
 // 입력값: 없음
 // 출력값: 없음
-// 기능: DB 연결 전 사용자가 등록한 일정과 시간표 변경값을 현재 브라우저 탭에 임시 저장한다.
+// 기능: DB 연결 전 사용자가 등록한 일정과 시간표 변경값을 현재 브라우저 탭에 임시 저장한다. 서버 연동 모드에서는 저장하지 않는다.
 function persistTemporaryData() {
+  if (api) return;
   const temporaryData = {
     events: state.events,
     timetable: state.timetable,
@@ -205,6 +241,7 @@ function persistTemporaryData() {
 // 출력값: 없음
 // 기능: 같은 브라우저 탭에서 새로고침해도 임시 등록 내용을 이어서 볼 수 있게 복원한다.
 function restoreTemporaryData() {
+  if (api) return;
   try {
     const savedData = JSON.parse(window.sessionStorage.getItem(temporaryStorageKey) || "null");
     if (!savedData || typeof savedData !== "object") return;
@@ -224,6 +261,81 @@ function restoreTemporaryData() {
   } catch (error) {
     console.warn("임시 데이터를 불러오지 못했습니다.", error);
   }
+}
+
+const defaultTimetableSettings = JSON.parse(JSON.stringify({ periodTimes: state.periodTimes, lunchTime: state.lunchTime, routineTimes: state.routineTimes }));
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 로그인 정보와 서버에서 받은 데이터를 모두 비운다. 예시 데이터는 다시 채우지 않는다.
+function resetServerData() {
+  state.events = [];
+  state.groups = [];
+  state.timetable = [];
+  state.notifications = [];
+  state.extractionCandidates = [];
+  state.profile = { id: null, username: "", name: "", email: "", school: "", grade: "" };
+  state.selectedEventId = null;
+  state.selectedGroupId = null;
+  state.eventWindowCenter = "";
+  const defaults = JSON.parse(JSON.stringify(defaultTimetableSettings));
+  state.periodTimes = defaults.periodTimes;
+  state.lunchTime = defaults.lunchTime;
+  state.routineTimes = defaults.routineTimes;
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 토큰을 더 쓸 수 없을 때 데이터를 비우고 로그인 화면으로 보낸다.
+function handleAuthLost() {
+  if (!api) return;
+  state.hashReady = false;
+  resetServerData();
+  state.currentView = "login";
+  state.login = { username: "", password: "" };
+  state.authError = "로그인이 만료됐어요. 다시 로그인해 주세요.";
+  renderApp();
+}
+
+// 입력값: 서버 요청을 하는 비동기 작업, 옵션(onError: 오류를 직접 처리하면 true 반환, retry: 다시 시도할 때 쓸 작업)
+// 출력값: 작업 결과, 실패하면 undefined
+// 기능: 요청 중에는 안내 줄에 진행 상태를 보이고, 실패하면 한국어 오류 안내와 다시 시도 버튼을 보인다.
+async function runServerTask(task, { onError, retry } = {}) {
+  state.dataStatus = { loading: state.dataStatus.loading + 1, error: "" };
+  renderApp();
+  try {
+    const result = await task();
+    if (retry === undefined) state.retryTask = null;
+    return result;
+  } catch (error) {
+    if (error?.code === "UNAUTHORIZED") return undefined;
+    if (!onError?.(error)) {
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      state.retryTask = retry ?? null;
+    }
+    return undefined;
+  } finally {
+    state.dataStatus.loading -= 1;
+    renderApp();
+  }
+}
+
+// 입력값: 없음
+// 출력값: 진행 상태 또는 오류 안내 줄 HTML 문자열
+// 기능: 서버 요청 중에는 "불러오는 중", 실패하면 오류 문구와 다시 시도 버튼을 화면 위에 표시한다.
+function renderDataStatus() {
+  const { loading, error } = state.dataStatus;
+  if (error) {
+    return `<div class="data-status is-error" role="alert"><span>${escapeAttribute(error)}</span>${state.retryTask ? '<button type="button" data-action="retry-load">다시 시도</button>' : ""}<button type="button" data-action="dismiss-data-error" aria-label="닫기">${icon("close")}</button></div>`;
+  }
+  return loading > 0 ? '<div class="data-status" role="status">불러오는 중이에요…</div>' : "";
+}
+
+// 입력값: 없음
+// 출력값: 로그인 복원 중 화면 HTML 문자열
+// 기능: 새로고침 뒤 저장된 로그인으로 들어가는 동안 빈 화면 대신 안내를 보여 준다.
+function renderBooting() {
+  return '<section class="screen auth-screen login-screen"><header class="auth-heading"><h1 class="brand-name">PLANIT</h1><p class="login-tagline">내 일정을 불러오는 중이에요…</p></header></section>';
 }
 
 const icons = {
@@ -312,7 +424,7 @@ function renderAccountPassword(formName) {
         <input id="account-password" name="password" type="${shown ? "text" : "password"}" autocomplete="${signup ? "new-password" : "current-password"}" required placeholder="비밀번호 입력" value="${escapeAttribute(password)}" ${signup ? 'aria-describedby="signup-password-guide"' : ""} />
         <button class="input-icon" type="button" data-action="toggle-password" data-password-field="${formName}" aria-label="비밀번호 표시" aria-pressed="${shown}">${icon("eye")}</button>
       </div>
-      ${signup ? `<small class="auth-password-guide ${isSignupPasswordValid(password) ? "is-valid" : ""}" id="signup-password-guide">영문과 숫자를 포함해 8자 이상</small>` : ""}
+      ${signup ? renderPasswordRules(password) : ""}
     </div>`;
 }
 
@@ -324,11 +436,12 @@ function renderLogin() {
     <section class="screen auth-screen login-screen">
       <header class="auth-heading">
         <h1 class="brand-name">PLANIT</h1>
-        <p class="login-tagline">학교 수업부터 내 할 일까지,<br />오늘 하루를 한눈에.</p>
+        <p class="login-tagline">시간표와 일정을<br />한 곳에서 관리하세요.</p>
       </header>
       <form class="auth-form" data-form="login" novalidate>
         ${renderAccountFields(state.login)}
         ${renderAccountPassword("login")}
+        ${state.authError ? `<p class="auth-email-error auth-form-error" role="alert">${escapeAttribute(state.authError)}</p>` : ""}
         <button class="primary-button" type="submit" ${isLoginReady() ? "" : "disabled"}>로그인</button>
         <button class="forgot-button" type="button" data-action="open-password-reset">비밀번호를 잊으셨나요?</button>
       </form>
@@ -347,10 +460,11 @@ function renderSignup() {
         <button class="back-button" type="button" data-action="back-login" aria-label="로그인으로 돌아가기">${icon("back")}</button>
         <h1>회원가입</h1><span></span>
       </header>
-      <div class="signup-intro"><h2>가입 정보를 입력해 주세요</h2><p>고등학생 기준으로 시작해요</p></div>
+      <div class="signup-intro"><h2>가입 정보를 입력해 주세요</h2></div>
       <form class="auth-form" data-form="signup" novalidate>
         ${renderAccountFields(state.signup)}
         ${renderAccountPassword("signup")}
+        ${state.signupError ? `<p class="auth-email-error auth-form-error" role="alert">${escapeAttribute(state.signupError)}</p>` : ""}
         <button class="primary-button" type="submit" ${isSignupValid() ? "" : "disabled"}>다음</button>
       </form>
     </section>
@@ -385,13 +499,11 @@ function renderPasswordReset() {
     </section>`;
 }
 
-// 입력값: 약관 선택 여부, 전체 선택 부분 상태 여부
-// 출력값: 약관 체크박스 내부 아이콘 HTML 문자열
-// 기능: 체크, 부분 선택, 미선택 상태를 구분해 표시한다.
-function renderTermCheckbox(isChecked, isPartial = false) {
-  const className = isChecked || isPartial ? "term-checkbox is-checked" : "term-checkbox";
-  const checkedState = isPartial ? "mixed" : String(isChecked);
-  return `<span class="${className}" role="checkbox" aria-checked="${checkedState}">${isPartial ? icon("minus") : isChecked ? icon("check") : ""}</span>`;
+// 입력값: 약관 선택 여부
+// 출력값: 약관 체크박스 HTML 문자열
+// 기능: 선택됐을 때만 체크 표시와 활성 스타일을 적용한다.
+function renderTermCheckbox(isChecked) {
+  return `<span class="${isChecked ? "term-checkbox is-checked" : "term-checkbox"}">${isChecked ? icon("check") : ""}</span>`;
 }
 
 // 입력값: 없음
@@ -403,13 +515,25 @@ function renderTermsDetailDialog() {
   return `<div class="sheet-scrim" data-action="close-terms-detail"></div><section class="terms-detail-dialog" role="dialog" aria-modal="true"><div class="sheet-title-row"><h2>${isService ? "서비스 이용약관" : "개인정보 수집·이용 동의"}</h2><button type="button" data-action="close-terms-detail">${icon("close")}</button></div><div class="terms-detail-copy">${isService ? `<h3>PLANIT 서비스 이용</h3><p>PLANIT은 이미지 속 일정 정보를 분석해 사용자가 확인·수정하고 캘린더에 등록하도록 돕습니다.</p><h3>분석 결과 확인</h3><p>이미지 분석 결과는 자동으로 확정되지 않으며, 등록 전 사용자가 내용과 날짜를 확인해야 합니다.</p>` : `<h3>수집 항목</h3><p>계정 식별에는 아이디와 이메일을 사용합니다. 사용자가 입력한 프로필과 일정 정보는 해당 기능에 사용합니다.</p><h3>이용 목적</h3><p>회원 기능, 일정 관리, 알림과 그룹 공유 기능 제공을 위해 사용합니다.</p>`}</div><button class="primary-button" type="button" data-action="agree-detail-term" data-term="${state.termsDetail}">확인하고 동의</button></section>`;
 }
 
+// 입력값: 화면 아래에 잠깐 보여 줄 안내 문구
+// 출력값: 없음
+// 기능: 안내 토스트를 띄우고 2초 뒤 자동으로 없앤다. 연속으로 누르면 마지막 안내 기준으로 사라진다.
+let toastTimer = null;
+function showToast(message) {
+  state.toast = message;
+  window.clearTimeout?.(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    state.toast = "";
+    renderApp();
+  }, 2000);
+}
+
 // 입력값: 없음
 // 출력값: 약관 동의 화면 HTML 문자열
 // 기능: 필수 및 선택 약관을 확인하고 가입을 완료하는 화면을 표시한다.
 function renderTerms() {
   const selectedCount = Object.values(state.terms).filter(Boolean).length;
   const allChecked = selectedCount === 3;
-  const partiallyChecked = selectedCount > 0 && !allChecked;
   const requiredChecked = state.terms.service && state.terms.privacy;
 
   return `
@@ -423,7 +547,7 @@ function renderTerms() {
       <h2>PLANIT 이용을 위해<br />약관에 동의해 주세요</h2>
 
       <div class="terms-list">
-        <button class="all-terms" type="button" role="checkbox" aria-checked="${partiallyChecked ? "mixed" : allChecked}" data-action="toggle-all-terms">${renderTermCheckbox(allChecked, partiallyChecked)}<strong>전체 동의</strong></button>
+        <button class="all-terms" type="button" role="checkbox" aria-checked="${allChecked}" data-action="toggle-all-terms">${renderTermCheckbox(allChecked)}<strong>전체 동의</strong></button>
 
         <div class="term-row">
           <button class="term-main" type="button" role="checkbox" aria-checked="${state.terms.service}" data-action="toggle-term" data-term="service">${renderTermCheckbox(state.terms.service)}<span><strong>[필수]</strong> 서비스 이용약관</span></button>
@@ -578,7 +702,7 @@ function renderHome() {
     <section class="screen home-screen">
       <div class="home-scroll" ${menuOpen ? "inert" : ""}>
         <header class="home-toolbar">
-          <p class="home-greeting">안녕하세요, 서희님!</p>
+          <p class="home-greeting">안녕하세요, ${escapeAttribute(getGreetingName())}님!</p>
           <h1>${heading}</h1>
           <button type="button" data-action="navigate" data-view="notifications" aria-label="알림">${icon("bell")}</button>
         </header>
@@ -605,7 +729,7 @@ function renderHome() {
 
         <section class="schedule-section" aria-label="${heading} 일정">
           <div class="schedule-heading">
-            <h2>${isToday ? "오늘의 일정" : "이날의 일정"}</h2>
+            <h2>${isToday ? "오늘 일정" : "선택한 날 일정"}</h2>
             ${schedules.length ? `<div class="schedule-filters" role="group" aria-label="일정 필터">
               ${filters.map(([value, label]) => `<button class="${state.homeFilter === value ? "is-active" : ""}" type="button" data-action="set-filter" data-filter="${value}" aria-pressed="${state.homeFilter === value}">${label}</button>`).join("")}
             </div>` : ""}
@@ -774,6 +898,7 @@ function renderTimetableClasses(isEmpty, todayWeekday) {
 function renderTimetable() {
   const isEmpty = !state.timetable.length;
   const todayWeekday = timetableWeekdays[new Date().getDay() - 1];
+  const menuOpen = state.addMenuOpen;
   const school = [state.profile.school, state.profile.grade].filter(Boolean).join(" · ");
   return `
     <section class="screen timetable-screen">
@@ -792,7 +917,15 @@ function renderTimetable() {
           <button class="timetable-photo-button" type="button" data-action="open-timetable-import">${icon("image")}사진으로 시간표 가져오기</button>
         </section>` : renderAfterSchool(todayWeekday)}
       </div>
-      ${renderBottomNav("timetable")}
+      <div ${menuOpen || state.classEditorOpen ? "inert" : ""}>${renderBottomNav("timetable")}</div>
+      ${menuOpen ? '<div class="sheet-scrim home-menu-shade" data-action="toggle-add-menu"></div>' : ""}
+      ${state.classEditorOpen ? "" : `<div class="home-add-menu timetable-add-menu">
+        <div class="home-add-options" id="timetable-add-options" role="group" aria-label="수업 추가 방법" ${menuOpen ? "" : "hidden"}>
+          <button type="button" data-action="open-timetable-import">${icon("image")}사진으로 추가</button>
+          <button type="button" data-action="add-class">${icon("pencil")}직접 입력</button>
+        </div>
+        <button class="home-add-button" type="button" data-action="toggle-add-menu" aria-label="${menuOpen ? "수업 추가 메뉴 닫기" : "수업 추가"}" aria-controls="timetable-add-options" aria-expanded="${menuOpen}">${icon(menuOpen ? "close" : "plus")}</button>
+      </div>`}
       ${renderClassEditor()}
     </section>`;
 }
@@ -803,6 +936,19 @@ function renderTimetable() {
 function getTimetableSlotKey({ day, period, title }) {
   const slot = `${day}:${period}`;
   return period === defaultAfterSchoolPeriod.period ? `${slot}:${normalizeSubjectTitle(title)}` : slot;
+}
+
+// 입력값: 없음
+// 출력값: 사진 가져오기에서 고를 수 있는 교시 목록
+// 기능: 서버가 읽은 교시 시간이 있으면 그 시간을 덮어쓰고, 방과후 교시와 읽지 않은 교시는 기존 값을 유지한다.
+function getImportPeriodTimes() {
+  const incoming = state.timetableImport?.extracted?.periodTimes;
+  if (!incoming?.length) return state.periodTimes;
+  const merged = new Map(state.periodTimes.map((item) => [item.period, item]));
+  for (const { period, start, end } of incoming) {
+    if (period !== defaultAfterSchoolPeriod.period) merged.set(period, { ...merged.get(period), period, start, end });
+  }
+  return [...merged.values()].sort((first, second) => first.period - second.period);
 }
 
 // 입력값: 수업 후보
@@ -831,7 +977,7 @@ function renderTimetableImportRow(candidate, index) {
       <label class="compact-field"><span>과목명</span><input type="text" ${field("title")} value="${escapeAttribute(candidate.title)}" placeholder="과목명을 입력해 주세요" /></label>
       <div class="field-pair">
         <label class="compact-field"><span>요일</span><select ${field("day")}><option value="">선택</option>${timetableWeekdays.map((day) => `<option value="${day}" ${candidate.day === day ? "selected" : ""}>${day}요일</option>`).join("")}</select></label>
-        <label class="compact-field"><span>교시</span><select ${field("period")}><option value="">선택</option>${state.periodTimes.map(({ period }) => `<option value="${period}" ${candidate.period === period ? "selected" : ""}>${getTimetablePeriodLabel(period)}</option>`).join("")}</select></label>
+        <label class="compact-field"><span>교시</span><select ${field("period")}><option value="">선택</option>${getImportPeriodTimes().map(({ period }) => `<option value="${period}" ${candidate.period === period ? "selected" : ""}>${getTimetablePeriodLabel(period)}</option>`).join("")}</select></label>
       </div>
       <p class="timetable-import-slot-note" ${slotNote ? "" : "hidden"}>${escapeAttribute(slotNote)}</p>
     </fieldset>`;
@@ -870,6 +1016,7 @@ function renderTimetableImport() {
           ${reviewing ? `
             <h2>수업을 확인해 주세요</h2>
             ${draft.candidates.length ? "<p>요일·교시·과목명을 확인하고 저장할 수업을 골라 주세요.</p>" : "<p>읽은 수업이 없어요. 요일과 교시가 잘 보이는 사진을 다시 올리거나 과목을 직접 입력해 주세요.</p>"}
+            ${draft.warnings?.length ? `<ul class="timetable-import-warnings">${draft.warnings.map((warning) => `<li><span class="timetable-review-badge">확인 필요</span> ${escapeAttribute(warning)}</li>`).join("")}</ul>` : ""}
             ${image ? `<details class="timetable-source"><summary>원본 사진 보기</summary><div class="preview-image-wrap">${image}</div></details>` : ""}
             ${photoButtons}
             ${draft.candidates.length ? `
@@ -880,8 +1027,7 @@ function renderTimetableImport() {
             <div class="timetable-import-rows">${draft.candidates.map(renderTimetableImportRow).join("")}</div>
             <button class="secondary-button timetable-review-add" type="button" data-action="add-import-class">${icon("plus")}과목 더 입력하기</button>`
             : reading ? `<div class="timetable-reading" role="status">
-                <h2>시간표를 읽고 있어요</h2>
-                <p data-ocr-status>글자 인식 모델을 준비하고 있어요.</p>
+                ${api ? "<h2>시간표를 읽는 중이에요</h2><p>사진 크기에 따라 1분 가까이 걸릴 수 있어요.</p>" : '<h2>시간표를 읽고 있어요</h2><p data-ocr-status>글자 인식 모델을 준비하고 있어요.</p>'}
                 <progress max="100" aria-label="사진 인식 진행 상태"></progress>
               </div>
               <div class="preview-image-wrap">${image}</div>`
@@ -891,9 +1037,10 @@ function renderTimetableImport() {
           <input type="file" id="timetable-camera-photo" class="sr-only" accept="image/jpeg,image/png" capture="environment" tabindex="-1" aria-hidden="true" />
         </div>
         <div class="notice-upload-footer timetable-import-footer">
-          <p class="timetable-import-error" role="alert" ${draft.error ? "" : "hidden"}>${escapeAttribute(draft.error)}</p>
+          <p class="timetable-import-error" role="alert" ${draft.error || draft.failure ? "" : "hidden"}>${escapeAttribute(draft.error || draft.failure?.message || "")}</p>
           ${reviewing ? `<button class="primary-button" type="submit" ${selectedCount ? "" : "disabled"}>${selectedCount ? `${selectedCount}개 수업 저장하기` : "수업 저장하기"}</button>`
             : reading ? '<button class="secondary-button" type="button" data-action="cancel-timetable-reading">분석 취소</button>'
+            : draft.failure ? `<div class="notice-upload-actions"><button class="secondary-button" type="button" data-action="manual-timetable-entry">직접 입력</button><button class="primary-button" type="button" data-action="analyze-timetable-photo">다시 시도</button></div>`
             : `<button class="primary-button" type="button" data-action="analyze-timetable-photo" ${image ? "" : "disabled"}>사진 읽기</button>`}
         </div>
       </form>
@@ -937,6 +1084,10 @@ function selectTimetablePhoto(file) {
     if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
     draft.previewUrl = URL.createObjectURL(file);
     draft.fileName = file.name;
+    draft.file = file;
+    draft.failure = null;
+    draft.warnings = [];
+    draft.extracted = null;
     draft.candidates = [];
     draft.replaceExisting = false;
     draft.stage = "preview";
@@ -950,6 +1101,10 @@ function selectTimetablePhoto(file) {
 async function readTimetablePhoto() {
   const draft = state.timetableImport;
   if (!draft.previewUrl || draft.stage === "reading") return;
+  if (api) {
+    await readTimetablePhotoFromServer(draft);
+    return;
+  }
   const controller = new AbortController();
   draft.controller = controller;
   draft.stage = "reading";
@@ -984,13 +1139,66 @@ async function readTimetablePhoto() {
   }
 }
 
+// 입력값: 시간표 사진 가져오기 상태
+// 출력값: 없음
+// 기능: 시간표 사진을 서버에 보내 읽은 결과를 검토 단계로 보낸다. 90초가 넘으면 시간 초과 안내를 보이고, 취소하거나 늦게 온 응답은 버린다.
+async function readTimetablePhotoFromServer(draft) {
+  const run = { aborted: false, timedOut: false, abort() { this.aborted = true; } };
+  draft.controller = run;
+  draft.stage = "reading";
+  draft.error = "";
+  draft.failure = null;
+  renderApp();
+  let timerId;
+  const timeout = new Promise((resolve) => {
+    timerId = window.setTimeout(() => resolve("timeout"), window.PLANIT_EXTRACT_TIMEOUT_MS ?? 90000);
+  });
+  try {
+    const result = await Promise.race([api.extractTimetable(draft.file), timeout]);
+    if (run.aborted) return;
+    if (result === "timeout") {
+      run.aborted = true;
+      run.timedOut = true;
+      draft.stage = "preview";
+      draft.failure = { code: "TIMEOUT", message: "시간이 오래 걸리고 있어요. 다시 시도해 주세요." };
+      return;
+    }
+    const extracted = planitApi.mappers.timetableExtractFromServer(result);
+    draft.extracted = extracted;
+    draft.warnings = extracted.warnings;
+    draft.candidates = extracted.candidates.map((candidate) => ({ ...candidate, included: !candidate.needsReview }));
+    draft.replaceExisting = false;
+    draft.stage = "review";
+  } catch (error) {
+    if (run.aborted || error.code === "UNAUTHORIZED") return;
+    draft.stage = "preview";
+    draft.failure = { code: error.code, message: planitApi.getErrorMessage(error) };
+  } finally {
+    window.clearTimeout?.(timerId);
+    if (draft.controller === run) draft.controller = null;
+    if ((run.timedOut || !run.aborted) && state.timetableImport === draft) renderApp();
+  }
+}
+
+// 입력값: 서버가 읽은 시간표 결과(없을 수 있음)
+// 출력값: 없음
+// 기능: 읽은 교시·점심·조회/청소/종례 시간을 반영한다. 읽지 못한(null) 값은 기존 설정을 유지한다.
+function applyExtractedTimes(extracted) {
+  if (!extracted) return;
+  state.periodTimes = getImportPeriodTimes();
+  if (extracted.lunchTime) state.lunchTime = { ...extracted.lunchTime };
+  for (const [key, value] of Object.entries(extracted.routineTimes ?? {})) {
+    if (value && state.routineTimes[key]) state.routineTimes[key] = { ...state.routineTimes[key], ...value, label: value.label || state.routineTimes[key].label };
+  }
+}
+
 // 입력값: 없음
 // 출력값: 수업 저장 여부
 // 기능: 선택한 수업을 검증해 빈 칸에 추가하고 명시적으로 허용된 경우만 기존 수업을 교체한다.
 function saveTimetableImport() {
   const draft = state.timetableImport;
   const selected = draft.candidates.filter(({ included }) => included);
-  const periods = new Set(state.periodTimes.map(({ period }) => period));
+  const periods = new Set(getImportPeriodTimes().map(({ period }) => period));
   const slots = new Map();
   if (!selected.length || selected.some(({ title, day, period }) => !title.trim() || !timetableWeekdays.includes(day) || !periods.has(period))) {
     draft.error = "저장할 수업의 과목명, 요일, 교시를 모두 입력해 주세요.";
@@ -1020,7 +1228,7 @@ function saveTimetableImport() {
       overlaps += 1;
       continue;
     }
-    const classItem = { id: existing?.id ?? nextId++, day: candidate.day, period: candidate.period, title, teacher: "", room: "" };
+    const classItem = { id: existing?.id ?? nextId++, day: candidate.day, period: candidate.period, title, teacher: candidate.teacher ?? "", room: candidate.room ?? "" };
     if (existing) replacements.set(existing.id, classItem);
     else additions.push(classItem);
   }
@@ -1031,6 +1239,7 @@ function saveTimetableImport() {
     return false;
   }
   state.timetable = state.timetable.map((item) => replacements.get(item.id) ?? item).concat(additions);
+  applyExtractedTimes(draft.extracted);
   const afterSchool = additions.find(({ period }) => period === defaultAfterSchoolPeriod.period);
   if (afterSchool) state.selectedWeekday = afterSchool.day;
   state.timetableImportNotice = `${savedCount}개 수업을 반영했어요.${overlaps ? ` 기존 수업이 있는 ${overlaps}개 칸은 건너뛰었어요.` : ""}`;
@@ -1056,6 +1265,12 @@ function handleTimetableImportClick(action, dataset) {
   if (action === "cancel-timetable-reading") {
     draft.controller?.abort();
     draft.stage = "preview";
+  }
+  if (action === "manual-timetable-entry") {
+    draft.failure = null;
+    draft.error = "";
+    draft.candidates = [];
+    draft.stage = "review";
   }
   if (action === "close-timetable-import") {
     draft.controller?.abort();
@@ -1261,7 +1476,7 @@ function renderCalendarGrid() {
 // 기능: 일정의 종류를 보여 주고 일정 상세로 연결한다.
 function renderCalendarEvents(events, showDate = false) {
   if (!events.length) {
-    return `<div class="calendar-empty"><strong>등록된 일정이 없어요</strong><p>+ 버튼을 눌러 새 일정을 추가해 보세요.</p></div>`;
+    return `<div class="calendar-empty"><strong>등록된 일정이 없어요</strong><p>+ 버튼으로 일정을 추가할 수 있어요.</p></div>`;
   }
 
   const kindLabels = { group: "공유", personal: "개인", deadline: "마감" };
@@ -1457,6 +1672,7 @@ function renderEventForm() {
         ${state.eventFormError ? `<p class="event-form-error" role="alert">${icon("warning")}${state.eventFormError}</p>` : ""}
       </form>
       <footer class="event-form-footer" ${hasModal ? "inert" : ""}>
+        <p class="submit-hint event-submit-hint" ${draft.title.trim() ? "hidden" : ""}>제목을 입력하면 저장할 수 있어요.</p>
         <button class="primary-button event-submit" type="submit" form="event-form" ${draft.title.trim() ? "" : "disabled"}>저장</button>
       </footer>
       ${renderDateTimePicker()}${renderAlarmPicker()}
@@ -1515,8 +1731,9 @@ function renderUploadPreview() {
 // 입력값: 제목, 설명, 아이콘 이름
 // 출력값: 이미지 분석 오류·빈 결과 상태 HTML 문자열
 // 기능: 분석 실패와 일정 미검출 상태에 맞는 안내와 재시도 버튼을 표시한다.
-function renderAnalysisMessage(title, description, iconName) {
-  return `<div class="analysis-message"><span>${icon(iconName)}</span><h2>${title}</h2><p>${escapeAttribute(description)}</p><div class="analysis-message-actions"><button class="secondary-button" type="button" data-action="reset-upload">다른 사진 선택</button><button class="primary-button" type="button" data-action="${iconName === "warning" && state.upload.previewUrl ? "analyze-image" : "new-event"}">${iconName === "warning" && state.upload.previewUrl ? "다시 시도" : "직접 입력"}</button></div></div>`;
+function renderAnalysisMessage(title, description, iconName, canRetry = true) {
+  const retry = iconName === "warning" && state.upload.previewUrl;
+  return `<div class="analysis-message"><span>${icon(iconName)}</span><h2>${title}</h2><p>${escapeAttribute(description)}</p><div class="analysis-message-actions"><button class="secondary-button" type="button" data-action="reset-upload">다른 사진 선택</button>${canRetry ? `<button class="primary-button" type="button" data-action="${retry ? "analyze-image" : "new-event"}">${retry ? "다시 시도" : "직접 입력"}</button>` : ""}</div></div>`;
 }
 
 // 입력값: 없음
@@ -1528,10 +1745,12 @@ function renderUpload() {
   const isAnalyzing = state.upload.status === "analyzing";
   if (isAnalyzing) content = `<div class="notice-analyzing" role="status">
     <div class="preview-image-wrap"><img src="${escapeAttribute(state.upload.previewUrl)}" alt="분석할 공지 사진" /><div><i aria-hidden="true"></i><strong>일정을 찾고 있어요</strong></div></div>
+    ${api ? '<p class="analysis-wait-note">사진 한 장에 20~30초쯤 걸려요. 화면을 닫지 말고 기다려 주세요.</p>' : ""}
     <ol><li>${icon("check")}사진 확인</li><li>날짜·일정 찾기</li><li>결과 정리</li></ol>
   </div>`;
-  if (state.upload.status === "error") content = renderAnalysisMessage("이미지를 분석하지 못했어요", state.upload.error || "이미지가 선명한지 확인하고 다시 시도해 주세요.", "warning");
-  if (state.upload.status === "empty") content = renderAnalysisMessage("찾은 일정이 없어요", "날짜와 일정 내용이 잘 보이는 안내문으로 다시 시도해 주세요.", "calendar");
+  if (state.upload.status === "error") content = renderAnalysisMessage("이미지를 분석하지 못했어요", state.upload.error || "이미지가 선명한지 확인하고 다시 시도해 주세요.", "warning", state.upload.retriable !== false);
+  if (state.upload.status === "timeout") content = renderAnalysisMessage("시간이 오래 걸리고 있어요", "다시 시도해 주세요.", "warning");
+  if (state.upload.status === "empty") content = renderAnalysisMessage("찾은 일정이 없어요", (state.upload.warnings ?? []).join(" ") || "날짜와 일정 내용이 잘 보이는 안내문으로 다시 시도해 주세요.", "calendar");
 
   const isIdle = state.upload.status === "idle";
   const canAnalyze = state.upload.status === "preview" && state.upload.previewUrl;
@@ -1674,27 +1893,54 @@ function renderCameraReview() {
 }
 
 // 입력값: 분석된 일정 후보 객체
+// 출력값: 등록 전에 사용자가 확인해야 하는지 여부
+// 기능: 날짜가 올바르지 않거나 AI가 모호하다고 표시한 필드가 남아 있으면 등록할 수 없게 한다.
+function isCandidateUnresolved(candidate) {
+  return candidate.selected && (!isValidDateKey(candidate.date) || candidate.uncertain.length > 0);
+}
+
+// 입력값: 후보, 오류를 보일 필드 묶음 이름(title, date, time, other)
+// 출력값: 해당 필드 옆에 보일 서버 오류 문구 HTML
+// 기능: CANDIDATE_VALIDATION_FAILED의 후보별 오류를 어느 항목의 오류인지에 따라 나눠 보인다.
+function renderCandidateErrors(candidate, group) {
+  const groups = {
+    CANDIDATE_TITLE_MISSING: "title", CANDIDATE_DATE_MISSING: "date", CANDIDATE_DATE_UNCERTAIN: "date", INVALID_DATE: "date",
+    INVALID_TIME: "time", INVALID_TIME_RANGE: "time", CANDIDATE_TIME_INCOMPLETE: "time",
+  };
+  return (candidate.errors ?? []).filter(({ code }) => (groups[code] ?? "other") === group)
+    .map(({ message }) => `<p class="candidate-error" role="alert">${icon("warning")}${escapeAttribute(message)}</p>`).join("");
+}
+
+// 입력값: 분석된 일정 후보 객체
 // 출력값: 선택·수정 가능한 일정 후보 카드 HTML 문자열
 // 기능: AI가 추출한 각 일정과 확인이 필요한 필드를 구분해 표시한다.
 function renderCandidateCard(candidate) {
   const needsDate = !isValidDateKey(candidate.date) || candidate.uncertain.includes("날짜");
   const timing = candidate.period || (candidate.allDay ? "" : `${candidate.start}–${candidate.end}`);
   const dateText = needsDate ? "날짜 확인 필요" : formatKoreanDate(candidate.date).replace(/^\d+년 (.+) (.)요일$/u, "$1 ($2)");
-  const dateAndTime = [dateText, !needsDate && timing].filter(Boolean).join(" · ");
+  const dateAndTime = [dateText, !needsDate && timing, candidate.uncertain.includes("시간") && "시간 확인 필요"].filter(Boolean).join(" · ");
+  const otherUncertain = candidate.uncertain.filter((field) => field !== "날짜");
+  const lineClass = (field) => (candidate.uncertain.includes(field) ? "candidate-date-warning" : "");
   return `<article class="candidate-card ${candidate.selected ? "is-selected" : ""} ${needsDate && candidate.selected ? "needs-date" : ""}">
     <label class="candidate-check">
       <input type="checkbox" data-candidate-select="${candidate.id}" aria-label="${escapeAttribute(candidate.title)} 선택" ${candidate.selected ? "checked" : ""} />
       <span aria-hidden="true">${icon("check")}</span>
     </label>
     <div class="candidate-main">
-      <h3>${escapeAttribute(candidate.title)}</h3>
-      <p class="${needsDate ? "candidate-date-warning" : ""}">${icon("calendar")}${escapeAttribute(dateAndTime)}</p>
-      ${candidate.location ? `<p>${icon("pin")}${escapeAttribute(candidate.location)}</p>` : ""}
-      ${candidate.preparation ? `<p>${icon("note")}${escapeAttribute(candidate.preparation)}</p>` : ""}
+      <h3 class="${lineClass("제목")}">${escapeAttribute(candidate.title || "제목 없음")}</h3>
+      ${renderCandidateErrors(candidate, "title")}
+      <p class="${needsDate || candidate.uncertain.includes("시간") ? "candidate-date-warning" : ""}">${icon("calendar")}${escapeAttribute(dateAndTime)}</p>
+      ${renderCandidateErrors(candidate, "date")}${renderCandidateErrors(candidate, "time")}
+      ${candidate.location || candidate.uncertain.includes("장소") ? `<p class="${lineClass("장소")}">${icon("pin")}${escapeAttribute(candidate.location || "장소 확인 필요")}</p>` : ""}
+      ${candidate.preparation || candidate.uncertain.includes("준비물") ? `<p class="${lineClass("준비물")}">${icon("note")}${escapeAttribute(candidate.preparation || "준비물 확인 필요")}</p>` : ""}
+      ${candidate.repeat && candidate.repeat !== "반복 안 함" ? `<p class="${lineClass("반복")}">${icon("refresh")}${escapeAttribute(candidate.repeat)}</p>` : ""}
       ${needsDate && candidate.source ? `<p>${icon("note")}원문: ${escapeAttribute(candidate.source)}</p>` : ""}
+      ${(candidate.warnings ?? []).map((warning) => `<p class="candidate-note">${escapeAttribute(warning)}</p>`).join("")}
+      ${renderCandidateErrors(candidate, "other")}
     </div>
     <button class="candidate-edit" type="button" data-action="edit-candidate" data-candidate-id="${candidate.id}" aria-label="${escapeAttribute(candidate.title)} 수정">수정</button>
     ${needsDate && candidate.selected ? `<div class="candidate-warning"><p>${icon("warning")}공지에 정확한 날짜가 없어요</p><button type="button" data-action="edit-candidate" data-candidate-id="${candidate.id}">날짜 입력</button></div>` : ""}
+    ${!needsDate && otherUncertain.length && candidate.selected ? `<div class="candidate-warning"><p>${icon("warning")}확인이 필요해요: ${escapeAttribute(otherUncertain.join(", "))}</p><button type="button" data-action="edit-candidate" data-candidate-id="${candidate.id}">확인하기</button></div>` : ""}
   </article>`;
 }
 
@@ -1712,17 +1958,21 @@ function renderCandidateEditor() {
       <form class="candidate-form" data-form="candidate" novalidate>
         ${draft.source ? `<p class="candidate-source-line">${icon("note")}원문 · ${escapeAttribute(draft.source)}</p>` : ""}
         <label class="compact-field"><span>제목</span><input name="title" value="${escapeAttribute(draft.title)}" placeholder="일정 제목" /></label>
+        ${renderCandidateErrors(draft, "title")}
         <label class="compact-field"><span>날짜</span><input type="date" name="date" value="${escapeAttribute(draft.date)}" aria-invalid="${needsDate}" aria-describedby="candidate-date-help" />
           <small id="candidate-date-help" class="candidate-date-warning" ${needsDate ? "" : "hidden"}>공지에 날짜가 없어서 직접 골라 주세요</small></label>
+        ${renderCandidateErrors(draft, "date")}
         <div class="field-pair">
           <label class="compact-field"><span>시작 시간</span><input type="time" name="start" value="${escapeAttribute(draft.start)}" /></label>
           <label class="compact-field"><span>종료 시간</span><input type="time" name="end" value="${escapeAttribute(draft.end)}" /></label>
         </div>
+        ${renderCandidateErrors(draft, "time")}
         <label class="compact-field"><span>장소</span><input name="location" value="${escapeAttribute(draft.location)}" placeholder="공지에 없음" /></label>
         <details class="candidate-more-fields"><summary>준비물·메모</summary>
           <label class="compact-field"><span>준비물</span><input name="preparation" value="${escapeAttribute(draft.preparation)}" /></label>
           <label class="compact-field"><span>메모</span><textarea name="memo">${escapeAttribute(draft.memo)}</textarea></label>
         </details>
+        ${renderCandidateErrors(draft, "other")}
         <p class="candidate-form-error" role="alert" ${state.candidateFormError ? "" : "hidden"}>${escapeAttribute(state.candidateFormError)}</p>
         <button class="primary-button" type="submit">저장</button>
       </form>
@@ -1752,7 +2002,7 @@ function renderRegistrationComplete() {
 // 기능: 여러 일정 후보를 선택·수정한 뒤 한 번에 캘린더에 등록한다.
 function renderExtractionResults() {
   const selected = state.extractionCandidates.filter((candidate) => candidate.selected);
-  const unresolved = selected.filter(({ date, uncertain }) => !isValidDateKey(date) || uncertain.includes("날짜")).length;
+  const unresolved = selected.filter(isCandidateUnresolved).length;
   const hasModal = state.candidateDraft || state.sourcePreviewOpen || state.registrationComplete;
   return `<section class="screen extraction-screen">
     <header class="board-page-header notice-upload-header" ${hasModal ? "inert" : ""}>
@@ -1761,7 +2011,7 @@ function renderExtractionResults() {
       <button class="header-text-button" type="button" data-action="open-analysis-source" ${state.upload.previewUrl ? "" : "disabled"}>원본 보기</button>
     </header>
     <div class="result-scroll" ${hasModal ? "inert" : ""}>
-      <div class="result-summary"><h2>일정 ${state.extractionCandidates.length}개를 찾았어요</h2><p>예시 결과 · 등록할 일정을 고르고 확인해 주세요</p></div>
+      <div class="result-summary"><h2>일정 ${state.extractionCandidates.length}개를 찾았어요</h2><p>${api ? "" : "예시 결과 · "}등록할 일정을 고르고 확인해 주세요</p>${(state.upload.warnings ?? []).map((warning) => `<p class="candidate-note">${escapeAttribute(warning)}</p>`).join("")}</div>
       <div class="candidate-list">${state.extractionCandidates.map(renderCandidateCard).join("")}</div>
     </div>
     <footer class="result-actions" ${hasModal ? "inert" : ""}>
@@ -1824,6 +2074,9 @@ function renderMy() {
 // 출력값: 설정 화면의 공통 메뉴 행 HTML 문자열
 // 기능: 설정 항목을 같은 정렬과 터치 영역으로 표시한다.
 function renderSettingsRow(title, value, action, view = "") {
+  // 동작이 없는 행: 값이 있으면 누를 수 없는 표시용 행, 값이 없으면 누르면 "준비 중" 안내를 보여 준다.
+  if (action === "noop" && value) return `<div class="settings-row is-static"><span>${title}</span><em>${value}</em></div>`;
+  if (action === "noop") action = "show-coming-soon";
   const viewAttribute = view ? ` data-${action === "open-timetable-settings" ? "tab" : "view"}="${view}"` : "";
   return `<button class="settings-row" type="button" data-action="${action}"${viewAttribute}><span>${title}</span><em>${value || ""}</em>${icon("chevron")}</button>`;
 }
@@ -1843,24 +2096,17 @@ function renderSettings() {
 // 기능: 이름·이메일·학교·학년과 관심 일정 유형을 수정하게 한다.
 function renderProfileEdit() {
   const { name, username, email, school, grade } = state.profile;
-  return `<section class="screen profile-edit-screen"><header class="board-page-header"><button type="button" data-action="navigate" data-view="settings">${icon("back")}<span>설정</span></button><h1>프로필 편집</h1><button class="header-text-button is-strong" type="submit" form="profile-form">저장</button></header><form id="profile-form" class="profile-edit-form" data-form="profile"><span class="large-avatar">${escapeAttribute((name.trim() || username || "플랜잇").slice(0, 1))}</span><button class="photo-change-button" type="button">사진 변경</button><section class="form-section-card"><label><span>이름</span><input name="name" value="${escapeAttribute(name)}" placeholder="${escapeAttribute(username || "이름 입력")}" /></label><label><span>이메일</span><input name="email" type="email" value="${escapeAttribute(email)}" placeholder="이메일 입력" /></label><label><span>학교</span><input name="school" value="${escapeAttribute(school)}" placeholder="학교 입력" /></label><label><span>학년</span><select name="grade"><option value="">미설정</option>${["1학년", "2학년", "3학년"].map((item) => `<option ${grade === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></section><fieldset><legend>관심 일정 유형</legend><div class="interest-chips"><button class="is-selected" type="button">${icon("check")} 시험</button><button class="is-selected" type="button">${icon("check")} 수행평가</button><button type="button">과제</button><button class="is-selected" type="button">${icon("check")} 동아리</button></div></fieldset><section class="settings-card">${renderSettingsRow("비밀번호 변경", "", "noop")}<button class="delete-account-button" type="button">회원 탈퇴</button></section><button class="primary-button" type="submit">변경사항 저장</button></form></section>`;
+  return `<section class="screen profile-edit-screen"><header class="board-page-header"><button type="button" data-action="navigate" data-view="settings">${icon("back")}<span>설정</span></button><h1>프로필 편집</h1><button class="header-text-button is-strong" type="submit" form="profile-form">저장</button></header><form id="profile-form" class="profile-edit-form" data-form="profile"><span class="large-avatar">${escapeAttribute((name.trim() || username || "플랜잇").slice(0, 1))}</span><button class="photo-change-button" type="button">사진 변경</button><section class="form-section-card"><label><span>이름</span><input name="name" value="${escapeAttribute(name)}" placeholder="${escapeAttribute(username || "이름 입력")}" /></label><label><span>이메일</span><input name="email" type="email" value="${escapeAttribute(email)}" placeholder="이메일 입력" ${api ? "readonly" : ""} /></label><label><span>학교</span><input name="school" value="${escapeAttribute(school)}" placeholder="학교 입력" /></label><label><span>학년</span><select name="grade"><option value="">미설정</option>${["1학년", "2학년", "3학년"].map((item) => `<option ${grade === item ? "selected" : ""}>${item}</option>`).join("")}</select></label></section><fieldset><legend>관심 일정 유형</legend><div class="interest-chips"><button class="is-selected" type="button">${icon("check")} 시험</button><button class="is-selected" type="button">${icon("check")} 수행평가</button><button type="button">과제</button><button class="is-selected" type="button">${icon("check")} 동아리</button></div></fieldset><section class="settings-card">${renderSettingsRow("비밀번호 변경", "", "noop")}<button class="delete-account-button" type="button">회원 탈퇴</button></section><button class="primary-button" type="submit">변경사항 저장</button></form></section>`;
 }
 
 // 입력값: 없음
 // 출력값: 알림 목록 화면 HTML 문자열
 // 기능: 일정·그룹 알림을 기간별로 보여 주고 유형 필터와 모두 읽음을 제공한다.
 function renderNotifications() {
-  const notifications = [
-    { type: "event", section: "오늘", title: "JAVA 수행평가가 10분 뒤 시작해요.", meta: "일정 · 08:50" },
-    { type: "group", section: "오늘", title: "동아리 멘토링 일정이 변경되었어요.", meta: "그룹 · 오전 11:20" },
-    { type: "event", section: "오늘", title: "과학 보고서 제출 마감이 오늘이에요.", meta: "일정 · 오전 8:00" },
-    { type: "event", section: "이번 주", title: "수학 시험이 3일 남았어요.", meta: "일정 · 월요일" },
-    { type: "group", section: "이번 주", title: "학급 사진 촬영 일정이 추가되었어요.", meta: "그룹 · 월요일" },
-    { type: "group", section: "이전 알림", title: "프로젝트 중간 점검 일정이 추가되었어요.", meta: "그룹 · 11월 9일" },
-  ];
+  const notifications = state.notifications;
   const filtered = state.notificationFilter === "all" ? notifications : notifications.filter((item) => item.type === state.notificationFilter);
   const sections = ["오늘", "이번 주", "이전 알림"];
-  return `<section class="screen notifications-screen"><div class="notifications-scroll"><header><button type="button" data-action="navigate" data-view="home">${icon("back")}</button><button type="button" data-action="mark-all-read">모두 읽음</button></header><h1>알림</h1><div class="segment-control notification-segments"><button class="${state.notificationFilter === "all" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="all">전체</button><button class="${state.notificationFilter === "event" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="event">일정</button><button class="${state.notificationFilter === "group" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="group">그룹</button></div>${sections.map((section) => { const items = filtered.filter((item) => item.section === section); return items.length ? `<section class="notification-section"><h2>${section}</h2><div class="notification-card">${items.map((item) => `<button type="button"><i></i><span><strong>${item.title}</strong><small>${icon(item.type === "group" ? "users" : "bell")}${item.meta}</small></span></button>`).join("")}</div></section>` : ""; }).join("")}</div>${renderBottomNav("")}</section>`;
+  return `<section class="screen notifications-screen"><div class="notifications-scroll"><header><button type="button" data-action="navigate" data-view="home">${icon("back")}</button><button type="button" data-action="mark-all-read" ${state.notifications.some((item) => !item.isRead) ? "" : "disabled"}>모두 읽음</button></header><h1>알림</h1><div class="segment-control notification-segments"><button class="${state.notificationFilter === "all" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="all">전체</button><button class="${state.notificationFilter === "event" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="event">일정</button><button class="${state.notificationFilter === "group" ? "is-active" : ""}" type="button" data-action="set-notification-filter" data-filter="group">그룹</button></div>${sections.map((section) => { const items = filtered.filter((item) => item.section === section); return items.length ? `<section class="notification-section"><h2>${section}</h2><div class="notification-card">${items.map((item) => `<button class="${item.isRead ? "is-read" : "is-unread"}" type="button" data-action="read-notification" data-notification-id="${item.id}" aria-label="${item.isRead ? "읽은 알림" : "읽지 않은 알림"}: ${item.title}"><i></i><span><strong>${item.title}</strong><small>${icon(item.type === "group" ? "users" : "bell")}${item.meta}</small></span></button>`).join("")}</div></section>` : ""; }).join("")}</div>${renderBottomNav("")}</section>`;
 }
 
 // 입력값: 제목이나 장소 검색어
@@ -1946,6 +2192,7 @@ function getEventGroups(eventId) {
 // 출력값: 현재 계정이 볼 수 있는 일정
 // 기능: 내 일정과 참여 그룹에서 공유한 일정을 캘린더와 검색에 제공한다.
 function getVisibleEvents() {
+  if (api) return state.events;
   const sharedWithMe = new Set(getMyGroups().flatMap(({ eventIds }) => eventIds));
   const linkedEvents = new Set(state.groups.flatMap(({ eventIds }) => eventIds));
   return state.events.filter((item) => {
@@ -1960,6 +2207,11 @@ function getVisibleEvents() {
 // 기능: 작성자 또는 그룹 일정의 그룹 소유자에게 편집 버튼을 제공한다.
 function canEditEvent(item) {
   if (!item) return false;
+  if (api) {
+    if (item.sharedToMe) return false;
+    if (item.isMine) return true;
+    return Boolean(item.teamId) && state.groups.some((group) => group.id === item.teamId && group.myRole === "OWNER");
+  }
   if (item.createdBy === undefined || item.createdBy === state.profile.username) return true;
   return item.category === "그룹" && getEventGroups(item.id).some((group) => group.ownerUsername === state.profile.username);
 }
@@ -1985,22 +2237,16 @@ function updateEventGroups(item, selectedIds) {
 // 출력값: 해당 초대 코드의 그룹
 // 기능: 대소문자와 앞뒤 공백을 정리해 초대 대상을 찾는다.
 function findInvitedGroup(value) {
-  let code = value.trim();
-  if (/^https?:\/\//i.test(code)) {
-    try {
-      const url = new URL(code);
-      code = url.searchParams.get("invite") || url.searchParams.get("code") || url.hash.replace(/^#(?:invite=)?/i, "");
-    } catch {
-      return undefined;
-    }
-  }
-  return state.groups.find((group) => group.code.toUpperCase() === code.trim().toUpperCase());
+  const code = parseInviteCode(value);
+  if (!code) return undefined;
+  return state.groups.find((group) => group.code.toUpperCase() === code.toUpperCase());
 }
 
 // 입력값: 그룹
 // 출력값: 표시 이름과 소유자 여부가 있는 구성원 목록
 // 기능: 예시 구성원과 이 브라우저에서 참여한 계정을 함께 표시한다.
 function getGroupRoster(group) {
+  if (group.roster) return [...group.roster].sort((first, second) => Number(second.owner) - Number(first.owner));
   const sample = group.members.map((name, index) => ({ name, owner: group.ownerUsername == null && index === 0 }));
   const members = (group.localMembers ?? []).map(({ username, name }) => ({ name, owner: group.ownerUsername === username }));
   return [...members, ...sample].sort((first, second) => Number(second.owner) - Number(first.owner));
@@ -2096,6 +2342,8 @@ function renderGroupCreate() {
           <label class="inline-card-row"><span>그룹 일정 기본 알림</span><select name="alarm">${["알림 없음", "10분 전", "30분 전", "1시간 전"].map((alarm) => `<option ${draft.alarm === alarm ? "selected" : ""}>${alarm}</option>`).join("")}</select></label>
         </details>
         <p class="group-create-note">만들면 친구에게 공유할 초대 코드가 생겨요.</p>
+        <p class="group-error" role="alert" ${state.groupError ? "" : "hidden"}>${escapeAttribute(state.groupError)}</p>
+        <p class="submit-hint group-submit-hint" ${draft.name.trim() ? "hidden" : ""}>그룹 이름을 입력하면 만들 수 있어요.</p>
         <button class="primary-button" type="submit" ${draft.name.trim() ? "" : "disabled"}>만들기</button>
       </form>
     `;
@@ -2120,6 +2368,7 @@ function renderGroupJoin() {
         <label class="board-input-card"><span>초대 코드 또는 링크</span><input name="code" value="${escapeAttribute(state.groupDraft.code)}" placeholder="예: PL-7K2M-90" autocapitalize="characters" spellcheck="false" /></label>
         <div data-join-preview aria-live="polite">${renderJoinPreview()}</div>
         <p class="group-error" role="alert" ${state.groupError ? "" : "hidden"}>${escapeAttribute(state.groupError)}</p>
+        <p class="submit-hint group-submit-hint" ${state.groupDraft.code.trim() ? "hidden" : ""}>초대 코드를 입력하면 참여할 수 있어요.</p>
         <button class="primary-button" type="submit" ${state.groupDraft.code.trim() ? "" : "disabled"}>그룹 참여하기</button>
       </form>
     `;
@@ -2199,10 +2448,26 @@ function isAccountEmailValid(email) {
 }
 
 // 입력값: 가입 비밀번호
+// 출력값: 조건별(letter, number, length) 충족 여부 객체
+// 기능: 비밀번호가 영문, 숫자, 길이 조건을 각각 만족하는지 검사한다.
+function getPasswordRules(password) {
+  return { letter: /[A-Za-z]/.test(password), number: /\d/.test(password), length: password.length >= 8 };
+}
+
+// 입력값: 가입 비밀번호
+// 출력값: 비밀번호 조건 체크 목록 HTML 문자열
+// 기능: 조건을 충족한 항목만 체크 표시가 켜지는 목록을 만든다.
+function renderPasswordRules(password) {
+  const rules = getPasswordRules(password);
+  const labels = [["letter", "영문 포함"], ["number", "숫자 포함"], ["length", "8자 이상"]];
+  return `<ul class="auth-password-rules" id="signup-password-guide" aria-label="비밀번호 조건">${labels.map(([rule, label]) => `<li data-rule="${rule}" class="${rules[rule] ? "is-met" : ""}"><i>${icon("check")}</i>${label}</li>`).join("")}</ul>`;
+}
+
+// 입력값: 가입 비밀번호
 // 출력값: 비밀번호 조건 충족 여부
 // 기능: 가입에 사용하는 길이와 문자 조건을 검사한다.
 function isSignupPasswordValid(password) {
-  return password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password);
+  return Object.values(getPasswordRules(password)).every(Boolean);
 }
 
 // 입력값: 없음
@@ -2237,6 +2502,714 @@ function initializeProfile(username, email = "") {
   for (const item of state.events) {
     if (item.temporary && item.createdBy === undefined) item.createdBy = username;
   }
+}
+
+// 입력값: 없음
+// 출력값: 홈 인사에 쓸 이름
+// 기능: 서버 연동 모드에서는 내 프로필 이름을, 로컬 미리보기에서는 기본 이름을 쓴다.
+function getGreetingName() {
+  const name = state.profile.name.trim() || state.profile.username;
+  return name || (api ? "" : "서희");
+}
+
+// 입력값: GET /api/users/me 응답
+// 출력값: 없음
+// 기능: 서버의 내 정보를 화면의 프로필 상태로 옮긴다.
+function applyProfile(me) {
+  state.profile = { id: me.id, username: me.username || "", name: me.name || "", email: me.email || "", school: me.school || "", grade: me.grade || "" };
+}
+
+// 입력값: 서버 내 정보
+// 출력값: 없음
+// 기능: 로그인·가입·새로고침 복원 뒤 프로필을 적용하고 홈 데이터를 불러온다.
+async function enterApp(me) {
+  applyProfile(me);
+  state.login = { username: "", password: "" };
+  state.signup = { username: "", email: "", password: "" };
+  state.passwordVisibility = { login: false, signup: false };
+  state.authError = "";
+  state.signupError = "";
+  state.selectedDate = deviceTodayKey;
+  const target = parseViewHash(window.location?.hash);
+  state.currentView = target && !target.id ? target.view : "home";
+  const loadAndRestore = async () => {
+    await loadAllData();
+    if (target?.id) await openHashTarget(target);
+  };
+  await runServerTask(loadAndRestore, { retry: loadAllData });
+  state.hashReady = true;
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 현재 화면을 새로고침 뒤에 다시 열 수 있는 주소 해시(예: #calendar, #event/5)
+// 기능: 목록·상세 화면은 그대로 가리키고, 작성 중인 폼·사진 분석·촬영 같은 화면은 부모 화면을 가리킨다.
+function getViewHash() {
+  const parents = {
+    eventForm: "calendar", upload: "home", camera: "home", cameraReview: "home", extractionResults: "home", search: "home",
+    profileEdit: "my", groupCreate: "groups", groupJoin: "groups", timetableSettings: "timetable",
+    timetableImport: state.timetableImport?.returnView === "my" ? "my" : "timetable",
+  };
+  const view = state.currentView;
+  if (view === "eventDetail" && state.selectedEventId !== null) return `#event/${state.selectedEventId}`;
+  if (view === "groupDetail" && state.selectedGroupId !== null) return `#group/${state.selectedGroupId}`;
+  const shown = restorableViewHashes[view] ? view : (parents[view] ?? "home");
+  return `#${restorableViewHashes[shown] ?? "home"}`;
+}
+
+// 입력값: 주소 해시 문자열
+// 출력값: { view, id } 또는 null(해시가 없거나 알 수 없을 때)
+// 기능: 해시가 가리키는 화면과 일정·그룹 id를 읽는다. 복원할 수 없는 화면 이름은 무시한다.
+function parseViewHash(hash) {
+  const match = /^#([a-z-]+)(?:\/(\d+))?$/u.exec(hash ?? "");
+  if (!match) return null;
+  const [, name, rawId] = match;
+  if (name === "event" || name === "group") return rawId ? { view: name === "event" ? "eventDetail" : "groupDetail", id: Number(rawId) } : null;
+  const view = Object.keys(restorableViewHashes).find((key) => restorableViewHashes[key] === name);
+  return view && !rawId ? { view, id: null } : null;
+}
+
+// 입력값: 일정 화면 id
+// 출력값: 불러온 일정 객체 또는 null
+// 기능: 목록에 없는 일정이면 서버에서 단건·기간 조회로 찾아 상세 화면에 쓸 수 있게 한다.
+async function findEventForHash(id) {
+  let item = state.events.find((entry) => entry.id === id);
+  if (item) return item;
+  let dateKey = "";
+  if (id >= 100000000) {
+    const digits = String(id % 100000000).padStart(8, "0");
+    dateKey = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+  } else {
+    try {
+      dateKey = serverMappers.toKstParts((await api.getEvent(id)).startsAt).date;
+    } catch (error) {
+      if (error?.code === "UNAUTHORIZED") throw error;
+      return null;
+    }
+  }
+  await loadEvents(dateKey);
+  item = state.events.find((entry) => entry.id === id);
+  return item ?? null;
+}
+
+// 입력값: parseViewHash 결과
+// 출력값: 없음
+// 기능: 해시가 가리키는 화면으로 이동한다. 일정·그룹이 없으면 홈(그룹은 목록)으로 간다.
+async function openHashTarget(target) {
+  if (!target.id) state.currentView = target.view;
+  state.addMenuOpen = false;
+  state.eventDeleteOpen = false;
+  state.classEditorOpen = false;
+  state.groupLeaveOpen = false;
+  state.groupShareOpen = false;
+  if (target.view === "eventDetail") {
+    const item = await findEventForHash(target.id);
+    if (!item) {
+      state.currentView = "home";
+      return;
+    }
+    const [year, month, day] = item.date.split("-").map(Number);
+    state.selectedEventId = item.id;
+    state.eventDetailReturnView = "calendar";
+    state.calendarYear = year;
+    state.calendarMonth = month;
+    state.calendarSelectedDay = day;
+    state.currentView = "eventDetail";
+  } else if (target.view === "groupDetail") {
+    const exists = state.groups.some((group) => group.id === target.id);
+    if (exists) state.selectedGroupId = target.id;
+    state.currentView = exists ? "groupDetail" : "groups";
+  } else {
+    state.currentView = target.view;
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 로그인한 뒤 화면이 바뀌면 주소 해시를 맞춘다. 처음이거나 해시가 비어 있으면 기록을 덮어쓰고, 이후에는 뒤로 가기가 되도록 기록을 쌓는다.
+function syncViewHash() {
+  if (!api || !state.hashReady || state.booting || !state.profile.id || !window.location || !window.history) return;
+  const hash = getViewHash();
+  if (window.location.hash === hash) return;
+  if (parseViewHash(window.location.hash)) window.history.pushState(null, "", hash);
+  else window.history.replaceState(null, "", hash);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 뒤로 가기나 주소 직접 수정으로 해시가 바뀌면 그 화면으로 이동한다. 알 수 없는 해시는 홈으로 간다.
+function handleHashChange() {
+  if (!api || !state.hashReady || state.booting || !state.profile.id) return;
+  if (window.location.hash === getViewHash()) return;
+  const target = parseViewHash(window.location.hash) ?? { view: "home", id: null };
+  if (!target.id) {
+    void openHashTarget(target).then(renderApp);
+    return;
+  }
+  state.hashReady = false;
+  void runServerTask(() => openHashTarget(target), {
+    onError: () => {
+      state.currentView = "home";
+      return true;
+    },
+  }).finally(() => {
+    state.hashReady = true;
+    renderApp();
+  });
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 입력한 아이디와 비밀번호로 서버에 로그인하고 틀리면 로그인 화면에 이유를 보인다.
+async function loginWithServer() {
+  const { username, password } = state.login;
+  state.authError = "";
+  const me = await runServerTask(() => api.login(username.trim(), password), {
+    onError: (error) => {
+      state.authError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  if (me) await enterApp(me);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 약관 동의 내용과 함께 회원가입을 요청하고 성공하면 바로 로그인한다. 실패하면 가입 화면에 이유를 보인다.
+async function signupWithServer() {
+  if (!isSignupValid() || !state.terms.service || !state.terms.privacy) return;
+  const { username, email, password } = state.signup;
+  state.signupError = "";
+  const agreements = { service: state.terms.service, privacy: state.terms.privacy, notification: state.terms.notification };
+  const me = await runServerTask(() => api.signup({ username: username.trim(), email: email.trim(), password, agreements }), {
+    onError: (error) => {
+      state.signupError = planitApi.getErrorMessage(error);
+      state.currentView = "signup";
+      return true;
+    },
+  });
+  if (me) await enterApp(me);
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 서버에 로그아웃을 알리고 화면의 개인 데이터를 모두 비운다.
+async function logoutFromServer() {
+  await api.logout();
+  state.hashReady = false;
+  window.history?.replaceState(null, "", `${window.location?.pathname ?? ""}${window.location?.search ?? ""}`);
+  resetServerData();
+  state.currentView = "login";
+  state.login = { username: "", password: "" };
+  state.passwordVisibility.login = false;
+  state.groupShareOpen = false;
+  state.groupLeaveOpen = false;
+  state.dataStatus = { loading: 0, error: "" };
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 이름·학교·학년을 서버에 저장하고 실패하면 서버의 값으로 되돌린다.
+async function saveProfileToServer() {
+  const { name, school, grade } = state.profile;
+  const saved = await runServerTask(async () => {
+    const me = await api.updateMe({ name: name.trim() || state.profile.username, school: school.trim(), grade });
+    applyProfile(me);
+    return true;
+  }, {
+    onError: (error) => {
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      void api.getMe().then((me) => { applyProfile(me); renderApp(); }).catch(() => {});
+      return false;
+    },
+  });
+  if (saved) state.currentView = "settings";
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 새로고침해도 저장된 리프레시 토큰으로 로그인 상태를 복원한다. 서버가 꺼져 있으면 안내만 띄운다.
+async function bootstrapSession() {
+  if (!api.hasSession()) return;
+  state.booting = true;
+  renderApp();
+  try {
+    const me = await api.restoreSession();
+    if (me) await enterApp(me);
+  } catch (error) {
+    state.dataStatus.error = planitApi.getErrorMessage(error);
+  } finally {
+    state.booting = false;
+    renderApp();
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 로그인 직후 시간표·그룹·일정·알림을 서버에서 한 번에 불러온다.
+async function loadAllData() {
+  await Promise.all([loadTimetable(), loadGroups(), loadEvents(state.selectedDate)]);
+  await loadNotifications();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 발송된 알림을 서버에서 받아 일정 제목이 들어간 문구로 바꾼다. 불러온 기간 밖의 일정 제목은 하나씩 조회한다.
+async function loadNotifications() {
+  const rawNotifications = await api.listNotifications("SENT");
+  const titles = new Map(state.events.map((item) => [item.serverId, item.title]));
+  const missingIds = [...new Set(rawNotifications.map(({ eventId }) => eventId).filter((id) => id && !titles.has(id)))];
+  await Promise.all(missingIds.map((id) => api.getEvent(id).then((item) => titles.set(id, item.title)).catch(() => {})));
+  state.notifications = rawNotifications.map((item) => serverMappers.notificationFromServer(item, titles)).sort((first, second) => second.id - first.id);
+}
+
+// 입력값: 밀리초
+// 출력값: 그만큼 기다렸다가 풀리는 Promise
+// 기능: 분석 결과를 확인하는 간격만큼 기다린다.
+function waitForMilliseconds(milliseconds) {
+  return new Promise((resolve) => { window.setTimeout(resolve, milliseconds); });
+}
+
+// 입력값: 현재 업로드 상태 객체
+// 출력값: 없음
+// 기능: 분석 중인 요청이 화면에서 취소되거나 바뀌지 않았는지 확인하며 2초마다 결과를 조회한다. 90초가 지나면 시간 초과 화면을 보인다.
+async function pollAnalysis(upload) {
+  const intervalMs = window.PLANIT_ANALYSIS_POLL_MS ?? 2000;
+  const limitMs = window.PLANIT_ANALYSIS_TIMEOUT_MS ?? 90000;
+  let networkFailures = 0;
+  const isCurrent = () => state.upload === upload && upload.status === "analyzing";
+  while (isCurrent()) {
+    if (Date.now() - upload.startedAt > limitMs) {
+      upload.status = "timeout";
+      renderApp();
+      return;
+    }
+    let analysis = null;
+    try {
+      analysis = await api.getAnalysis(upload.analysisId);
+      networkFailures = 0;
+    } catch (error) {
+      if (error.code === "UNAUTHORIZED") return;
+      networkFailures += 1;
+      if (error.code !== "NETWORK" || networkFailures >= 3) {
+        if (isCurrent()) showAnalysisFailure(upload, error.code, planitApi.getErrorMessage(error), true);
+        return;
+      }
+    }
+    if (!isCurrent()) return;
+    if (analysis?.status === "needs_review") {
+      applyAnalysisResult(upload, analysis);
+      return;
+    }
+    if (analysis?.status === "failed") {
+      showAnalysisFailure(upload, analysis.failureCode, planitApi.getErrorMessage(analysis.failureCode || "AI_PROVIDER_ERROR"), !["IMAGE_MISSING", "IMAGE_DELETED"].includes(analysis.failureCode));
+      return;
+    }
+    await waitForMilliseconds(intervalMs);
+  }
+}
+
+// 입력값: 업로드 상태 객체, 실패 코드, 사용자 문구, 다시 시도 가능 여부
+// 출력값: 없음
+// 기능: 분석 실패를 업로드 화면의 오류 상태로 바꾼다.
+function showAnalysisFailure(upload, failureCode, message, retriable) {
+  Object.assign(upload, { status: "error", failureCode: failureCode || "", error: message, retriable });
+  renderApp();
+}
+
+// 입력값: 업로드 상태 객체, 서버의 needs_review 분석 응답
+// 출력값: 없음
+// 기능: 후보가 있으면 결과 확인 화면으로, 없으면 경고와 함께 빈 결과 화면으로 보낸다.
+function applyAnalysisResult(upload, analysis) {
+  upload.warnings = analysis.warnings || [];
+  state.extractionCandidates = analysis.candidates.map(serverMappers.candidateFromServer);
+  if (!state.extractionCandidates.length) {
+    upload.status = "empty";
+  } else {
+    upload.status = "preview";
+    state.currentView = "extractionResults";
+  }
+  renderApp();
+}
+
+// 입력값: 분석할 사진이 담긴 업로드 상태 객체
+// 출력값: 없음
+// 기능: 사진을 서버에 올리거나(처음), 이전 분석을 다시 시도하거나(실패), 이어서 기다리며(시간 초과) 분석 결과를 받는다.
+async function startImageAnalysis(upload) {
+  if (!upload.file && !upload.analysisId) {
+    showAnalysisFailure(upload, "IMAGE_MISSING", planitApi.getErrorMessage("IMAGE_MISSING"), false);
+    return;
+  }
+  const resumeOnly = upload.analysisId && upload.status === "timeout";
+  const retryFailed = upload.analysisId && upload.status === "error" && upload.failureCode;
+  state.currentView = "upload";
+  Object.assign(upload, { status: "analyzing", error: "", failureCode: "", startedAt: Date.now() });
+  renderApp();
+  try {
+    if (!upload.analysisId) upload.analysisId = (await api.createAnalysis(upload.file)).id;
+    else if (retryFailed && !resumeOnly) await api.retryAnalysis(upload.analysisId);
+  } catch (error) {
+    if (error.code !== "UNAUTHORIZED" && state.upload === upload) showAnalysisFailure(upload, error.code, planitApi.getErrorMessage(error), error.code !== "IMAGE_DELETED");
+    return;
+  }
+  await pollAnalysis(upload);
+}
+
+// 입력값: 수정한 후보와 편집창의 입력 초안
+// 출력값: 없음
+// 기능: 수정한 값을 서버 후보에 저장한다. 사용자가 확인했으므로 모호함 표시는 모두 해제한다.
+async function saveCandidateToServer(candidate, draft) {
+  const merged = { ...candidate, ...draft, title: draft.title.trim(), endDate: draft.date !== candidate.date ? "" : candidate.endDate };
+  const updated = await runServerTask(() => api.updateCandidate(state.upload.analysisId, candidate.serverId, serverMappers.candidateToUpdateBody(merged, candidate.uncertainRaw)), {
+    onError: (error) => {
+      state.candidateFormError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  if (!updated) return;
+  Object.assign(candidate, serverMappers.candidateFromServer(updated), { selected: candidate.selected, errors: [] });
+  state.candidateDraft = null;
+  state.editingCandidateId = null;
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 선택한 후보를 서버에서 일정으로 확정한다. 서버가 거절하면 후보마다 이유를 해당 항목 옆에 보인다.
+async function confirmCandidatesOnServer() {
+  const selected = state.extractionCandidates.filter((candidate) => candidate.selected);
+  if (!selected.length) return;
+  state.extractionCandidates.forEach((candidate) => { candidate.errors = []; });
+  const confirmed = await runServerTask(async () => {
+    await api.confirmAnalysis(state.upload.analysisId, selected.map(({ serverId }) => serverId));
+    const saved = [...selected].sort((first, second) => first.date.localeCompare(second.date));
+    await loadEvents(saved[0].date);
+    const [year, month, day] = saved[0].date.split("-").map(Number);
+    state.calendarYear = year;
+    state.calendarMonth = month;
+    state.calendarSelectedDay = day;
+    state.calendarFilter = "all";
+    state.registrationComplete = saved;
+    return true;
+  }, {
+    onError: (error) => {
+      if (error.code !== "CANDIDATE_VALIDATION_FAILED") return false;
+      for (const item of error.details?.errors ?? []) {
+        const candidate = state.extractionCandidates.find(({ serverId }) => serverId === item.candidateId);
+        if (candidate) candidate.errors.push({ code: item.code, message: planitApi.getCandidateErrorMessage(item.code) });
+      }
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  if (confirmed) renderApp();
+}
+
+// 입력값: 읽음 처리할 알림 항목 목록
+// 출력값: 없음
+// 기능: 화면에서 먼저 읽음으로 바꾸고 서버에 저장한다. 실패하면 안 읽음으로 되돌리고 안내한다.
+async function markNotificationsRead(items) {
+  const targets = items.filter((item) => item && !item.isRead);
+  if (!targets.length) return;
+  targets.forEach((item) => { item.isRead = true; });
+  renderApp();
+  try {
+    await Promise.all(targets.map((item) => api.readNotification(item.id)));
+  } catch (error) {
+    if (error.code !== "UNAUTHORIZED") {
+      targets.forEach((item) => { item.isRead = false; });
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+    }
+    renderApp();
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 내가 속한 그룹과 구성원을 서버에서 받아 화면의 그룹 목록으로 바꾸고 일정과 다시 연결한다.
+async function loadGroups() {
+  const teams = await api.listTeams();
+  const memberLists = await Promise.all(teams.map((team) => api.listTeamMembers(team.id).catch(() => [])));
+  state.groups = teams.map((team, index) => serverMappers.groupFromServer(team, memberLists[index], state.groups.find(({ id }) => id === team.id)));
+  linkGroupEvents();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 지금 보던 달을 기준으로 일정을 다시 불러온다(그룹 참여·탈퇴로 보이는 일정이 달라질 때 쓴다).
+async function reloadEvents() {
+  await loadEvents(state.eventWindowCenter ? `${state.eventWindowCenter}-01` : state.selectedDate);
+}
+
+// 입력값: 초대 코드 또는 초대 링크 문자열
+// 출력값: 앞뒤 공백을 뺀 초대 코드 (링크면 안의 코드)
+// 기능: 링크의 invite·code 값이나 # 뒤 코드를 꺼내 코드 입력과 같은 방식으로 다룬다.
+function parseInviteCode(value) {
+  let code = value.trim();
+  if (/^https?:\/\//i.test(code)) {
+    try {
+      const url = new URL(code);
+      code = url.searchParams.get("invite") || url.searchParams.get("code") || url.hash.replace(/^#(?:invite=)?/i, "");
+    } catch {
+      return "";
+    }
+  }
+  return code.trim();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 입력한 이름과 설명으로 그룹을 만들고 초대 코드가 보이는 그룹 설정 탭을 연다.
+async function createGroupOnServer() {
+  const draft = state.groupDraft;
+  state.groupError = "";
+  let team = null;
+  const created = await runServerTask(async () => {
+    team = await api.createTeam({ name: draft.name.trim(), description: draft.description.trim(), color: "violet" });
+    await loadGroups();
+    return true;
+  }, {
+    onError: (error) => {
+      state.groupError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  const group = created ? state.groups.find(({ id }) => id === team.id) : null;
+  if (!group) return;
+  Object.assign(group, { type: draft.type, icon: draft.icon });
+  showGroupDetail(group);
+  state.groupDetailTab = "info";
+  state.groupDraft = createGroupDraft();
+  renderApp();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 초대 코드로 그룹에 참여한다. 없는 코드, 이미 참여한 그룹, 너무 많은 시도는 입력창 아래에 이유를 보인다.
+async function joinGroupOnServer() {
+  state.groupError = "";
+  let team = null;
+  const joined = await runServerTask(async () => {
+    team = await api.joinTeam(parseInviteCode(state.groupDraft.code));
+    await loadGroups();
+    await reloadEvents();
+    return true;
+  }, {
+    onError: (error) => {
+      state.groupError = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+  const group = joined ? state.groups.find(({ id }) => id === team.id) : null;
+  if (!group) return;
+  showGroupDetail(group);
+  state.groupDraft = createGroupDraft();
+  renderApp();
+}
+
+// 입력값: 나갈 그룹
+// 출력값: 없음
+// 기능: 내 계정을 그룹에서 빼고 목록과 일정을 다시 불러온다.
+async function leaveGroupOnServer(group) {
+  await runServerTask(async () => {
+    await api.leaveTeam(group.id, state.profile.id);
+    state.groupLeaveOpen = false;
+    state.groupNotice = `${group.name} 그룹에서 나왔어요.`;
+    state.currentView = "groups";
+    await loadGroups();
+    await reloadEvents();
+  }, {
+    onError: (error) => {
+      state.groupLeaveOpen = false;
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 서버에 저장된 시간표(수업·교시 시간·점심·조회/청소/종례)를 받아 화면 상태로 바꾼다.
+async function loadTimetable() {
+  Object.assign(state, serverMappers.timetableFromServer(await api.getTimetable(), defaultTimetableSettings));
+}
+
+let timetableSaveQueue = Promise.resolve();
+// 입력값: 없음
+// 출력값: 저장이 끝나면 풀리는 Promise
+// 기능: 화면의 시간표 전체를 서버에 저장한다. 연속 저장은 순서대로 처리하고, 실패하면 서버의 값으로 되돌린다.
+function saveTimetableToServer() {
+  timetableSaveQueue = timetableSaveQueue.then(async () => {
+    let failed = false;
+    await runServerTask(async () => {
+      Object.assign(state, serverMappers.timetableFromServer(await api.saveTimetable(serverMappers.timetableToServer(state)), defaultTimetableSettings));
+      return true;
+    }, {
+      onError: (error) => {
+        failed = true;
+        state.dataStatus.error = `시간표를 저장하지 못했어요. ${planitApi.getErrorMessage(error)}`;
+        return true;
+      },
+    });
+    if (failed) {
+      try {
+        await loadTimetable();
+      } catch {
+        // 되돌리기에 실패해도 위의 저장 실패 안내가 남는다.
+      }
+      renderApp();
+    }
+  });
+  return timetableSaveQueue;
+}
+
+// 입력값: 기준 날짜 YYYY-MM-DD
+// 출력값: 서버에서 한 번에 조회할 기간(from, to)과 기준 월(center)
+// 기능: 기준 월의 앞뒤 한 달씩, 최대 366일 제한 안의 조회 기간을 만든다.
+function getEventWindow(dateKey) {
+  const [year, month] = dateKey.split("-").map(Number);
+  const from = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+  const to = new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10);
+  return { from, to, center: `${year}-${String(month).padStart(2, "0")}` };
+}
+
+let eventLoadSequence = 0;
+// 입력값: 기준 날짜 YYYY-MM-DD
+// 출력값: 없음
+// 기능: 기준 월 앞뒤 한 달의 일정을 서버에서 받아 화면 일정으로 바꾼다. 늦게 도착한 이전 요청의 결과는 버린다.
+async function loadEvents(dateKey) {
+  const sequence = ++eventLoadSequence;
+  const { from, to, center } = getEventWindow(dateKey);
+  const rawEvents = await api.listEvents(from, to);
+  if (sequence !== eventLoadSequence) return;
+  state.events = rawEvents.map((item) => serverMappers.eventFromServer(item, state.profile.id));
+  state.eventWindowCenter = center;
+  linkGroupEvents();
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 각 그룹에 속한 일정(그룹 일정과 공유받은 일정)의 id를 다시 계산한다.
+function linkGroupEvents() {
+  for (const group of state.groups) {
+    group.eventIds = state.events.filter((item) => item.teamId === group.id || item.sharedTeamIds?.includes(group.id)).map((item) => item.id);
+  }
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 홈이나 캘린더가 지금 보는 달이 불러온 기간 밖이면 그 달의 일정을 다시 불러온다.
+function syncEventWindow() {
+  if (!api || !state.profile.id || state.booting) return;
+  const dateKey = state.currentView === "calendar" ? toDateKey(state.calendarYear, state.calendarMonth, 1) : state.currentView === "home" ? state.selectedDate : "";
+  if (!dateKey || dateKey.slice(0, 7) === state.eventWindowCenter) return;
+  const load = () => loadEvents(dateKey);
+  void runServerTask(load, { retry: load });
+}
+
+// 입력값: 숫자 배열 두 개
+// 출력값: 같은 값을 담고 있는지 여부
+// 기능: 공유 그룹 목록이 바뀌었는지 순서와 상관없이 비교한다.
+function hasSameIds(first, second) {
+  return first.length === second.length && first.every((id) => second.includes(id));
+}
+
+// 입력값: 입력한 일정 값, 선택한 공유 그룹, 수정 중인 기존 일정(새 일정이면 undefined)
+// 출력값: 없음
+// 기능: 일정을 서버에 저장하고(충돌이면 최신 내용을 다시 불러옴), 알림 시각과 공유 그룹을 이어서 저장한 뒤 상세 화면으로 간다.
+async function saveEventToServer(eventData, selectedGroup, existing) {
+  const editing = Boolean(existing);
+  let saved = null;
+  let conflicted = false;
+  const stored = await runServerTask(async () => {
+    const body = serverMappers.eventToServerBody(eventData, existing);
+    saved = editing ? await api.updateEvent(existing.serverId, body) : await api.createEvent(body);
+    return true;
+  }, {
+    onError: (error) => {
+      if (error.code === "EVENT_VERSION_CONFLICT") {
+        conflicted = true;
+        state.dataStatus.error = planitApi.getErrorMessage(error);
+      } else {
+        state.eventFormError = planitApi.getErrorMessage(error);
+      }
+      return true;
+    },
+  });
+  if (conflicted) {
+    await runServerTask(() => loadEvents(existing.date));
+    state.dataStatus.error = planitApi.getErrorMessage("EVENT_VERSION_CONFLICT");
+    const latest = state.events.find((item) => item.serverId === existing.serverId && item.date === existing.date);
+    state.selectedEventId = latest?.id ?? null;
+    state.currentView = latest ? "eventDetail" : state.eventDetailReturnView;
+    renderApp();
+    return;
+  }
+  if (!stored) return;
+
+  await runServerTask(async () => {
+    try {
+      const reminderAt = serverMappers.alarmToReminderAt(saved.startsAt, eventData.alarm);
+      if (reminderAt || editing) await api.setEventSettings(saved.id, { hidden: existing?.hidden ?? false, reminderAt, personalMemo: existing?.personalMemo ?? null });
+      const wanted = selectedGroup ? [selectedGroup.id] : [];
+      const unchanged = hasSameIds(existing?.sharedTeamIds ?? [], wanted);
+      if (!saved.teamId && !unchanged) await api.setEventShares(saved.id, wanted);
+    } catch (error) {
+      state.dataStatus.error = `일정은 저장했지만 알림·공유 설정은 저장하지 못했어요. ${planitApi.getErrorMessage(error)}`;
+    }
+    const error = state.dataStatus.error;
+    await loadEvents(eventData.date);
+    state.dataStatus.error = error;
+    const [year, month, day] = eventData.date.split("-").map(Number);
+    const item = state.events.find((entry) => entry.serverId === saved.id && entry.date === eventData.date) ?? state.events.find((entry) => entry.serverId === saved.id);
+    if (!editing) state.eventDetailReturnView = state.eventReturnView;
+    state.calendarYear = year;
+    state.calendarMonth = month;
+    state.calendarSelectedDay = day;
+    state.calendarFilter = "all";
+    state.selectedEventId = item?.id ?? null;
+    state.currentView = item ? "eventDetail" : state.eventReturnView;
+  });
+}
+
+// 입력값: 없음
+// 출력값: 없음
+// 기능: 선택한 일정을 서버에서 지우고 목록으로 돌아간다. 반복 일정은 시리즈 전체가 지워진다.
+async function deleteEventOnServer() {
+  const item = state.events.find(({ id }) => id === state.selectedEventId);
+  if (!item || !canEditEvent(item)) return;
+  await runServerTask(async () => {
+    await api.deleteEvent(item.serverId);
+    state.selectedEventId = null;
+    state.eventDeleteOpen = false;
+    state.currentView = state.eventDetailReturnView;
+    await loadEvents(item.date);
+  }, {
+    onError: (error) => {
+      state.eventDeleteOpen = false;
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
+}
+
+// 입력값: 공유를 바꿀 일정, 선택한 그룹 id 목록
+// 출력값: 없음
+// 기능: 일정의 공유 그룹을 서버에 통째로 저장하고 일정을 다시 불러온다.
+async function saveEventSharesToServer(item, groupIds) {
+  await runServerTask(async () => {
+    await api.setEventShares(item.serverId, groupIds);
+    state.groupShareOpen = false;
+    await loadEvents(item.date);
+  }, {
+    onError: (error) => {
+      state.groupShareOpen = false;
+      state.dataStatus.error = planitApi.getErrorMessage(error);
+      return true;
+    },
+  });
 }
 
 // 입력값: 없음
@@ -2275,7 +3248,9 @@ function renderApp() {
     groupDetail: renderGroupDetail,
   };
   persistTemporaryData();
-  app.innerHTML = (views[state.currentView] ?? renderHome)();
+  syncViewHash();
+  const screenHtml = state.booting ? renderBooting() : (views[state.currentView] ?? renderHome)();
+  app.innerHTML = screenHtml + (api ? renderDataStatus() : "") + (state.toast ? `<div class="toast" role="status">${escapeAttribute(state.toast)}</div>` : "");
   if (scrollTop !== undefined) app.querySelector(scrollSelector).scrollTop = scrollTop;
   app.querySelector?.('[role="dialog"][tabindex="-1"]')?.focus({ preventScroll: true });
   if (state.currentView === "camera" && state.camera?.stream) {
@@ -2302,7 +3277,8 @@ function syncAccountForm(form) {
   form.querySelector("#account-email").setAttribute("aria-invalid", String(hasEmailError));
   form.querySelector("#account-email-error").hidden = !hasEmailError;
   if (formName === "signup") {
-    form.querySelector("#signup-password-guide").classList.toggle("is-valid", isSignupPasswordValid(state.signup.password));
+    const rules = getPasswordRules(state.signup.password);
+    form.querySelectorAll("#signup-password-guide [data-rule]").forEach((item) => item.classList.toggle("is-met", rules[item.dataset.rule]));
     submitButton.disabled = !isSignupValid();
   } else {
     submitButton.disabled = !isPasswordResetValid();
@@ -2362,6 +3338,11 @@ function handleInput(event) {
 
   const { form: formName } = form.dataset;
   if (["login", "signup", "passwordReset"].includes(formName)) {
+    if (api && (state.authError || state.signupError)) {
+      state.authError = "";
+      state.signupError = "";
+      form.querySelector?.(".auth-form-error")?.remove();
+    }
     state[formName][input.name] = input.value;
     syncAccountForm(form);
     return;
@@ -2390,6 +3371,8 @@ function handleInput(event) {
     state.eventDraft[input.name] = input.value;
     const submitButton = app.querySelector('.event-submit[form="event-form"]');
     if (submitButton) submitButton.disabled = !state.eventDraft.title.trim();
+    const hint = app.querySelector?.(".event-submit-hint");
+    if (hint) hint.hidden = Boolean(state.eventDraft.title.trim());
   }
   if (form.dataset.form === "candidate" && state.candidateDraft) {
     state.candidateDraft[input.name] = input.value;
@@ -2405,11 +3388,13 @@ function handleInput(event) {
     state.groupDraft[input.name] = input.value;
     state.groupError = "";
     const joining = state.currentView === "groupJoin";
-    form.querySelector('[type="submit"]').disabled = !(joining ? state.groupDraft.code : state.groupDraft.name).trim();
-    if (joining) {
-      form.querySelector("[data-join-preview]").innerHTML = renderJoinPreview();
-      form.querySelector(".group-error").hidden = true;
-    }
+    const filled = (joining ? state.groupDraft.code : state.groupDraft.name).trim();
+    form.querySelector('[type="submit"]').disabled = !filled;
+    const hint = form.querySelector(".group-submit-hint");
+    if (hint) hint.hidden = Boolean(filled);
+    const groupError = form.querySelector(".group-error");
+    if (groupError) groupError.hidden = true;
+    if (joining) form.querySelector("[data-join-preview]").innerHTML = renderJoinPreview();
   }
 }
 
@@ -2422,12 +3407,19 @@ function handleSubmit(event) {
   event.preventDefault();
 
   if (form.dataset.form === "timetable-import" && state.timetableImport?.stage === "review") {
-    if (saveTimetableImport()) renderApp();
-    else {
+    if (saveTimetableImport()) {
+      if (api) void saveTimetableToServer();
+      renderApp();
+    } else {
       const error = form.querySelector(".timetable-import-error");
       error.textContent = state.timetableImport.error;
       error.hidden = false;
     }
+    return;
+  }
+
+  if (form.dataset.form === "login" && isLoginReady() && api) {
+    void loginWithServer();
     return;
   }
 
@@ -2450,6 +3442,11 @@ function handleSubmit(event) {
   if (form.dataset.form === "passwordReset" && isPasswordResetValid()) {
     state.passwordReset.confirmed = true;
     renderApp();
+    return;
+  }
+
+  if (form.dataset.form === "profile" && api) {
+    void saveProfileToServer();
     return;
   }
 
@@ -2490,6 +3487,7 @@ function handleSubmit(event) {
     }
     state.selectedWeekday = day;
     state.classEditorOpen = false;
+    if (api) void saveTimetableToServer();
     renderApp();
   }
 
@@ -2514,6 +3512,10 @@ function handleSubmit(event) {
     const editing = state.eventFormMode === "edit";
     const existing = editing ? getVisibleEvents().find(({ id }) => id === state.selectedEventId) : null;
     if (editing && !canEditEvent(existing)) return;
+    if (api) {
+      void saveEventToServer(eventData, selectedGroup, existing);
+      return;
+    }
     const oldIds = existing ? getEventGroups(existing.id).map(({ id }) => id) : [];
     let groupIds = [];
     if (selectedGroup) groupIds = oldIds[0] === selectedGroup.id ? oldIds : [selectedGroup.id];
@@ -2544,6 +3546,10 @@ function handleSubmit(event) {
       renderApp();
       return;
     }
+    if (api) {
+      void saveCandidateToServer(candidate, state.candidateDraft);
+      return;
+    }
     const period = candidate.start === start && candidate.end === end ? candidate.period : "";
     Object.assign(candidate, state.candidateDraft, { title: title.trim(), allDay: !start, uncertain: [], period });
     state.candidateDraft = null;
@@ -2554,6 +3560,14 @@ function handleSubmit(event) {
 
   if (form.dataset.form === "group") {
     const draft = state.groupDraft;
+    if (state.currentView === "groupCreate" && draft.name.trim() && api) {
+      void createGroupOnServer();
+      return;
+    }
+    if (state.currentView === "groupJoin" && draft.code.trim() && api) {
+      void joinGroupOnServer();
+      return;
+    }
     if (state.currentView === "groupCreate" && draft.name.trim()) {
       const id = Math.max(Date.now(), ...state.groups.map((group) => group.id + 1));
       const group = { id, name: draft.name.trim(), description: draft.description.trim(), type: draft.type, icon: draft.icon, alarm: draft.alarm, code: `PL-${id.toString(36).toUpperCase()}`, color: "pink", members: [], localMembers: [getCurrentGroupMember()], ownerUsername: state.profile.username, eventIds: [] };
@@ -2595,6 +3609,7 @@ function handleClick(event) {
   }
   if (action === "open-timetable-import") {
     const returnView = state.currentView === "my" ? "my" : "timetable";
+    state.addMenuOpen = false;
     state.timetableImport = { returnView, stage: "choose", previewUrl: "", fileName: "", candidates: [], replaceExisting: false, error: "", controller: null };
     state.timetableImportNotice = "";
     state.currentView = "timetableImport";
@@ -2652,6 +3667,11 @@ function handleClick(event) {
     state.termsDetail = null;
   }
 
+  if (action === "complete-signup" && api) {
+    void signupWithServer();
+    return;
+  }
+
   if (action === "complete-signup" && isSignupValid() && state.terms.service && state.terms.privacy) {
     const username = state.signup.username.trim();
     initializeProfile(username, state.signup.email.trim());
@@ -2671,6 +3691,14 @@ function handleClick(event) {
     state.homeFilter = "all";
     state.addMenuOpen = false;
   }
+  if (action === "show-coming-soon") showToast("준비 중이에요");
+  if (action === "dismiss-data-error") state.dataStatus.error = "";
+  if (action === "retry-load" && state.retryTask) {
+    const task = state.retryTask;
+    state.dataStatus.error = "";
+    void runServerTask(task, { retry: task });
+    return;
+  }
   if (action === "toggle-add-menu") state.addMenuOpen = !state.addMenuOpen;
 
   if (action === "navigate") {
@@ -2680,6 +3708,7 @@ function handleClick(event) {
     state.groupLeaveOpen = false;
     state.groupShareOpen = false;
     if (state.currentView === "groups") state.groupNotice = "";
+    if (api && state.currentView === "notifications") void runServerTask(loadNotifications, { retry: loadNotifications });
   }
   if (action === "toggle-search") {
     state.searchReturnView = state.currentView;
@@ -2709,9 +3738,13 @@ function handleClick(event) {
       state.routineTimes = Object.fromEntries(Object.entries(state.timetableTimeDraft.routines).map(([key, routine]) => [key, { ...routine }]));
       state.timetableTimeError = "";
       state.currentView = "timetable";
+      if (api) void saveTimetableToServer();
     }
   }
-  if (action === "add-class") openClassEditor();
+  if (action === "add-class") {
+    state.addMenuOpen = false;
+    openClassEditor();
+  }
   if (action === "add-class-for-slot") {
     state.selectedWeekday = target.dataset.day;
     openClassEditor(null, Number(target.dataset.period));
@@ -2728,6 +3761,7 @@ function handleClick(event) {
   if (action === "delete-class") {
     state.timetable = state.timetable.filter((item) => item.id !== Number(target.dataset.classId));
     state.classEditorOpen = false;
+    if (api) void saveTimetableToServer();
   }
   if (action === "close-class-editor") state.classEditorOpen = false;
 
@@ -2770,6 +3804,10 @@ function handleClick(event) {
     state.eventDeleteOpen = canEditEvent(getVisibleEvents().find(({ id }) => id === state.selectedEventId));
   }
   if (action === "cancel-delete-event") state.eventDeleteOpen = false;
+  if (action === "confirm-delete-event" && api) {
+    void deleteEventOnServer();
+    return;
+  }
   if (action === "confirm-delete-event") {
     if (!canEditEvent(getVisibleEvents().find(({ id }) => id === state.selectedEventId))) return;
     state.events = state.events.filter((item) => item.id !== state.selectedEventId);
@@ -2859,6 +3897,10 @@ function handleClick(event) {
     state.upload = { status: "idle", fileName: "", fileSize: 0, previewUrl: "", error: "" };
     openCamera();
   }
+  if ((action === "analyze-image" || action === "use-camera-photo") && state.upload.previewUrl && api) {
+    void startImageAnalysis(state.upload);
+    return;
+  }
   if ((action === "analyze-image" || action === "use-camera-photo") && state.upload.previewUrl) {
     const upload = state.upload;
     state.currentView = "upload";
@@ -2892,6 +3934,11 @@ function handleClick(event) {
     state.candidateDraft = null;
     state.candidateFormError = "";
   }
+  if (action === "register-candidates" && state.currentView === "extractionResults" && !state.registrationComplete && api) {
+    if (!state.extractionCandidates.some(({ selected }) => selected) || state.extractionCandidates.some(isCandidateUnresolved)) return;
+    void confirmCandidatesOnServer();
+    return;
+  }
   if (action === "register-candidates" && state.currentView === "extractionResults" && !state.registrationComplete) {
     const selected = state.extractionCandidates.filter((candidate) => candidate.selected)
       .sort((first, second) => first.date.localeCompare(second.date));
@@ -2919,13 +3966,27 @@ function handleClick(event) {
   if (action === "open-groups") {
     state.groupNotice = "";
     state.currentView = "groups";
+    if (api) void runServerTask(() => loadGroups().then(reloadEvents), { retry: () => loadGroups() });
   }
   if (action === "open-settings") state.currentView = "settings";
   if (action === "open-terms-info") state.currentView = "termsInfo";
   if (action === "toggle-notification") state.notificationEnabled = !state.notificationEnabled;
   if (action === "toggle-group-notification") state.groupNotificationEnabled = !state.groupNotificationEnabled;
   if (action === "toggle-deadline-notification") state.deadlineNotificationEnabled = !state.deadlineNotificationEnabled;
-  if (action === "mark-all-read") state.notificationFilter = state.notificationFilter;
+  if (api && (action === "mark-all-read" || action === "read-notification")) {
+    const targets = action === "mark-all-read" ? state.notifications : state.notifications.filter((item) => item.id === Number(target.dataset.notificationId));
+    void markNotificationsRead(targets);
+    return;
+  }
+  if (action === "mark-all-read") state.notifications.forEach((item) => { item.isRead = true; });
+  if (action === "read-notification") {
+    const notification = state.notifications.find((item) => item.id === Number(target.dataset.notificationId));
+    if (notification) notification.isRead = true;
+  }
+  if (action === "logout" && api) {
+    void logoutFromServer();
+    return;
+  }
   if (action === "logout") {
     state.currentView = "login";
     state.login.password = "";
@@ -2961,6 +4022,10 @@ function handleClick(event) {
     if (action === "toggle-current-group-notification") activeGroup.notifications = activeGroup.notifications === false;
     if (action === "leave-group") state.groupLeaveOpen = true;
     if (action === "cancel-leave-group") state.groupLeaveOpen = false;
+    if (action === "confirm-leave-group" && state.groupLeaveOpen && api) {
+      void leaveGroupOnServer(activeGroup);
+      return;
+    }
     if (action === "confirm-leave-group" && state.groupLeaveOpen) {
       restoreGroupMembership(activeGroup);
       activeGroup.localMembers = activeGroup.localMembers.filter(({ username }) => username !== state.profile.username);
@@ -2984,10 +4049,15 @@ function handleClick(event) {
     const item = getVisibleEvents().find(({ id }) => id === state.selectedEventId);
     const groupIds = getMyGroups().map(({ id }) => id).filter((id) => state.selectedShareGroupIds.includes(id));
     if (!canEditEvent(item) || (item.category === "그룹" && !groupIds.length)) return;
+    if (api) {
+      void saveEventSharesToServer(item, groupIds);
+      return;
+    }
     updateEventGroups(item, groupIds);
     state.groupShareOpen = false;
   }
 
+  syncEventWindow();
   renderApp();
 }
 
@@ -3012,7 +4082,7 @@ function processImageFile(file, source = "gallery") {
     renderApp();
     return;
   }
-  state.upload = { status: "preview", fileName: file.name, fileSize: file.size, previewUrl: URL.createObjectURL(file), error: "" };
+  state.upload = { status: "preview", fileName: file.name, fileSize: file.size, previewUrl: URL.createObjectURL(file), error: "", ...(api ? { file } : {}) };
   state.currentView = source === "camera" ? "cameraReview" : "upload";
   renderApp();
 }
@@ -3072,5 +4142,11 @@ app.addEventListener("dragleave", handleDragLeave);
 app.addEventListener("drop", handleDrop);
 app.addEventListener("submit", handleSubmit);
 app.addEventListener("click", handleClick);
-restoreTemporaryData();
+if (api) {
+  window.addEventListener?.("hashchange", handleHashChange);
+  resetServerData();
+  void bootstrapSession();
+} else {
+  restoreTemporaryData();
+}
 renderApp();
