@@ -481,3 +481,157 @@ test("사진 분석: 분석 취소를 누르면 더 이상 조회하지 않는�
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(app.calls.filter(({ key }) => key === "GET /api/analyses/7").length - before <= 1, true);
 });
+
+// 정답표: 월~금 시간표 사진에서 읽혀야 하는 33개 수업(요일, 교시, 과목명)
+const answerTable = [
+  ...[[1, "학급자치"], [2, "한국사"], [3, "일본어"], [4, "MC"], [5, "JAVA"], [6, "JAVA"]].map(([period, title]) => ["MON", period, title]),
+  ...[[1, "일본어"], [2, "공통영어"], [3, "한국사"], [4, "공통국어(손)"], [5, "공통국어(이)"], [6, "체육"], [7, "기술가정"]].map(([period, title]) => ["TUE", period, title]),
+  ...[[1, "JAVA"], [2, "JAVA"], [3, "일본어"], [4, "공통수학"], [5, "성공적인 직업생활"], [6, "동아리 멘토링"], [7, "동아리 멘토링"]].map(([period, title]) => ["WED", period, title]),
+  ...[[1, "공통영어"], [2, "JAVA"], [3, "MC"], [4, "MC"], [5, "공통수학"], [6, "체육"], [7, "기술가정"]].map(([period, title]) => ["THU", period, title]),
+  ...[[1, "공통국어(이)"], [2, "공통영어"], [3, "기술가정"], [4, "공통수학"], [5, "성공적인 직업생활"], [6, "한국사"]].map(([period, title]) => ["FRI", period, title]),
+];
+const dayKorean = { MON: "월", TUE: "화", WED: "수", THU: "목", FRI: "금" };
+
+// 입력값: 서버 응답 덮어쓰기
+// 출력값: 서버가 돌려주는 시간표 인식 응답
+// 기능: 정답표 전체를 담은 기본 응답을 만든다.
+function rawExtract(overrides = {}) {
+  return {
+    classes: answerTable.map(([day, period, title]) => ({ day, period, title, teacher: "", room: "", uncertain: false })),
+    periodTimes: [{ period: 1, start: "08:20", end: "09:10" }, { period: 2, start: "09:20", end: "10:10" }],
+    lunchTime: { start: "12:10", end: "13:00" },
+    routineTimes: { morning: { label: "조회", start: "08:05", end: "08:20", note: "" }, cleaning: null, homeroom: null },
+    warnings: [],
+    ...overrides,
+  };
+}
+
+// 입력값: 서버 경로 덮어쓰기
+// 출력값: 시간표 사진 가져오기 화면에서 사진을 고른 앱
+// 기능: 로그인 후 사진 선택까지 마친 상태를 만든다.
+async function createTimetablePhotoApp(overrides = {}) {
+  const app = await createLoggedInApp({ "PUT /api/timetable": (body) => ({ body: { ...body, classes: body.classes.map((item, index) => ({ id: index + 1, ...item })) } }), ...overrides });
+  app.window.testFile = new File([new Uint8Array([137, 80, 78, 71])], "시간표.png", { type: "image/png" });
+  app.click("open-timetable-import");
+  app.evaluate("selectTimetablePhoto(window.testFile);");
+  return app;
+}
+
+test("시간표 사진: 서버 인식을 부르고 정답표 33개가 그대로 후보로 나오며 인터넷 모델 안내가 없다", async () => {
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => ({ body: rawExtract() }) });
+  assert.equal(answerTable.length, 33);
+  app.click("analyze-timetable-photo");
+  assert.match(app.root.innerHTML, /시간표를 읽는 중이에요/u);
+  assert.doesNotMatch(app.root.innerHTML, /모델|인터넷/u);
+  await app.flush();
+  const post = app.calls.find(({ key }) => key === "POST /api/timetable/extract");
+  assert.equal(post.body.get("image").name, "시간표.png");
+  assert.equal(post.headers.Authorization, "Bearer a1");
+  assert.deepEqual(JSON.parse(app.evaluate("JSON.stringify(state.timetableImport.candidates.map(({ day, period, title }) => [day, period, title]))")), answerTable.map(([day, period, title]) => [dayKorean[day], period, title]));
+  assert.equal(app.evaluate("state.timetableImport.stage"), "review");
+  assert.match(app.root.innerHTML, /수업을 확인해 주세요/u);
+  assert.doesNotMatch(app.root.innerHTML, /확인 필요/u);
+});
+
+test("시간표 사진: 병합 셀 경고와 uncertain 칸에 확인 필요 표시를 하고, uncertain은 처음엔 저장 선택이 꺼진다", async () => {
+  const classes = rawExtract().classes;
+  classes[1] = { ...classes[1], uncertain: true };
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => ({ body: rawExtract({ classes, warnings: ["수요일 6~7교시는 병합된 칸이라 같은 과목으로 읽었어요"] }) }) });
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  assert.match(app.root.innerHTML, /병합된 칸이라 같은 과목으로 읽었어요/u);
+  assert.equal((app.root.innerHTML.match(/timetable-review-badge/gu) || []).length >= 2, true);
+  assert.deepEqual(JSON.parse(app.evaluate("JSON.stringify(state.timetableImport.candidates.slice(0, 3).map(({ needsReview, included }) => [needsReview, included]))")), [[false, true], [true, false], [false, true]]);
+  assert.match(app.root.innerHTML, /32개 수업 저장하기/u);
+});
+
+test("시간표 사진: 결과가 비어 있으면 경고와 함께 빈 확인 화면을 보인다", async () => {
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => ({ body: rawExtract({ classes: [], periodTimes: [], lunchTime: null, routineTimes: {}, warnings: ["표를 찾지 못했어요"] }) }) });
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  assert.equal(app.evaluate("state.timetableImport.stage"), "review");
+  assert.equal(app.evaluate("state.timetableImport.candidates.length"), 0);
+  assert.match(app.root.innerHTML, /읽은 수업이 없어요/u);
+  assert.match(app.root.innerHTML, /표를 찾지 못했어요/u);
+});
+
+test("시간표 사진: 저장하면 기존 시간표 저장 흐름(PUT)으로 보내고 응답의 교시·점심·조회 시간만 바꾼다(null은 기존 유지)", async () => {
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => ({ body: rawExtract({ periodTimes: [{ period: 1, start: "08:30", end: "09:15" }] }) }) });
+  const before = app.evaluate("JSON.stringify([state.routineTimes.cleaning, state.routineTimes.homeroom, state.periodTimes[1]])");
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  app.submit("timetable-import");
+  await app.flush();
+  const put = app.calls.filter(({ key }) => key === "PUT /api/timetable").pop().body;
+  assert.equal(put.classes.length, 33);
+  assert.deepEqual(put.classes[0], { day: "MON", period: 1, title: "학급자치", teacher: "", room: "", fixedTime: null });
+  assert.deepEqual(put.periodTimes.find(({ period }) => period === 1), { period: 1, start: "08:30", end: "09:15", label: "", isAfterSchool: false });
+  assert.equal(put.periodTimes.some(({ period }) => period === 8), true);
+  assert.equal(put.periodTimes.find(({ period }) => period === 2).start, "09:20");
+  assert.equal(app.evaluate("JSON.stringify([state.routineTimes.cleaning, state.routineTimes.homeroom, state.periodTimes[1]])"), before);
+  assert.equal(app.evaluate("state.routineTimes.morning.start"), "08:05");
+  assert.equal(app.evaluate("state.currentView"), "timetable");
+});
+
+test("시간표 사진: 오류 코드마다 한국어 문구와 다시 시도·직접 입력 버튼을 보인다", async () => {
+  const cases = [
+    [400, "INVALID_IMAGE", /사진을 읽을 수 없어요/u],
+    [504, "AI_TIMEOUT", /너무 오래 걸렸어요/u],
+    [502, "AI_PROVIDER_ERROR", /분석 서비스에 문제가 생겼어요/u],
+    [502, "AI_INVALID_RESPONSE", /분석 결과를 읽지 못했어요/u],
+  ];
+  for (const [status, code, pattern] of cases) {
+    const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => ({ status, body: { code, message: "x" } }) });
+    app.click("analyze-timetable-photo");
+    await app.flush();
+    assert.match(app.root.innerHTML, pattern, code);
+    assert.match(app.root.innerHTML, /data-action="analyze-timetable-photo"[^>]*>다시 시도/u, code);
+    assert.match(app.root.innerHTML, /data-action="manual-timetable-entry"[^>]*>직접 입력/u, code);
+    assert.equal(app.evaluate("state.timetableImport.stage"), "preview", code);
+  }
+});
+
+test("시간표 사진: 오류 뒤 다시 시도하면 서버를 다시 부르고, 직접 입력을 누르면 빈 입력 화면으로 간다", async () => {
+  let fail = true;
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => (fail ? { status: 502, body: { code: "AI_PROVIDER_ERROR", message: "x" } } : { body: rawExtract() }) });
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  app.click("manual-timetable-entry");
+  assert.equal(app.evaluate("state.timetableImport.stage"), "review");
+  assert.match(app.root.innerHTML, /과목 더 입력하기/u);
+  assert.doesNotMatch(app.root.innerHTML, /분석 서비스에 문제가 생겼어요/u);
+  fail = false;
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  assert.equal(app.calls.filter(({ key }) => key === "POST /api/timetable/extract").length, 2);
+  assert.equal(app.evaluate("state.timetableImport.candidates.length"), 33);
+});
+
+test("시간표 사진: 90초 동안은 읽는 중 안내를 유지하고, 넘기면 시간 초과 안내와 다시 시도 버튼을 보인다", async () => {
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => new Promise(() => {}) });
+  const timers = [];
+  app.window.setTimeout = (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; };
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  assert.equal(timers.some(({ milliseconds }) => milliseconds === 90000), true);
+  assert.match(app.root.innerHTML, /시간표를 읽는 중이에요/u);
+  timers.find(({ milliseconds }) => milliseconds === 90000).handler();
+  await app.flush();
+  assert.match(app.root.innerHTML, /시간이 오래 걸리고 있어요/u);
+  assert.match(app.root.innerHTML, /data-action="analyze-timetable-photo"[^>]*>다시 시도/u);
+  assert.match(app.root.innerHTML, /직접 입력/u);
+  assert.equal(app.evaluate("state.timetableImport.stage"), "preview");
+});
+
+test("시간표 사진: 분석 취소 뒤 도착한 응답은 버리고, OCR(jsdelivr)을 불러오지 않는다", async () => {
+  let release;
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => new Promise((resolve) => { release = () => resolve({ body: rawExtract() }); }) });
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  app.click("cancel-timetable-reading");
+  release();
+  await app.flush();
+  assert.equal(app.evaluate("state.timetableImport.stage"), "preview");
+  assert.equal(app.evaluate("state.timetableImport.candidates.length"), 0);
+  assert.equal(app.calls.some(({ url }) => /jsdelivr|tesseract/iu.test(url)), false);
+});

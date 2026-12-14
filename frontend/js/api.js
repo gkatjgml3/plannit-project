@@ -43,6 +43,7 @@
     TIMETABLE_PERIOD_OVERLAP: "교시 시간이 서로 겹쳐요.",
     ANALYSIS_NOT_FOUND: "분석 기록을 찾을 수 없어요. 사진을 다시 올려 주세요.",
     IMAGE_DELETED: "원본 사진이 지워져서 다시 시도할 수 없어요. 사진을 다시 올려 주세요.",
+    INVALID_IMAGE: "사진을 읽을 수 없어요. JPG, PNG, WEBP 형식의 10MB 이하 사진으로 다시 올려 주세요.",
     AI_TIMEOUT: "사진 분석이 너무 오래 걸렸어요. 다시 시도해 주세요.",
     AI_PROVIDER_ERROR: "사진 분석 서비스에 문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.",
     AI_INVALID_RESPONSE: "분석 결과를 읽지 못했어요. 더 선명한 사진으로 다시 시도해 주세요.",
@@ -302,6 +303,16 @@
       retryAnalysis: (id) => request("POST", `/api/analyses/${id}/retry`),
       updateCandidate: (analysisId, candidateId, body) => request("PUT", `/api/analyses/${analysisId}/candidates/${candidateId}`, { body }),
       confirmAnalysis: (analysisId, candidateIds) => request("POST", `/api/analyses/${analysisId}/confirm`, { body: { candidateIds } }),
+
+      // 입력값: 시간표 이미지 파일
+      // 출력값: 서버가 읽은 시간표 { classes, periodTimes, lunchTime, routineTimes, warnings }
+      // 기능: 시간표 사진을 multipart(image)로 올려 읽은 결과만 받는다. 서버는 저장하지 않으며 최대 60초 걸릴 수 있다.
+      extractTimetable(file) {
+        if (!FormDataImpl) throw new ApiError({ code: "NETWORK" });
+        const form = new FormDataImpl();
+        form.append("image", file, file.name || "timetable.jpg");
+        return request("POST", "/api/timetable/extract", { form });
+      },
     };
   }
 
@@ -472,6 +483,28 @@
     };
   }
 
+  // 입력값: POST /api/timetable/extract 응답
+  // 출력값: { candidates, periodTimes, lunchTime, routineTimes, warnings }
+  // 기능: MON~FRI를 월~금으로 바꾸고 uncertain을 확인 필요로 옮긴다. 응답에 없거나 null인 시간 정보는 null로 두어 기존 값을 유지하게 한다.
+  function timetableExtractFromServer(raw) {
+    const data = raw || {};
+    const routineTimes = {};
+    for (const key of ["morning", "cleaning", "homeroom"]) {
+      const value = data.routineTimes && data.routineTimes[key];
+      routineTimes[key] = value ? { label: value.label || "", start: value.start || "", end: value.end || "", note: value.note || "" } : null;
+    }
+    return {
+      candidates: (data.classes || []).map((item) => ({
+        title: String(item.title || ""), day: dayNames[item.day] || "", period: Number(item.period) || 0,
+        teacher: item.teacher || "", room: item.room || "", needsReview: Boolean(item.uncertain),
+      })),
+      periodTimes: data.periodTimes && data.periodTimes.length ? data.periodTimes.map((period) => ({ period: period.period, start: period.start, end: period.end })) : null,
+      lunchTime: data.lunchTime ? { start: data.lunchTime.start, end: data.lunchTime.end } : null,
+      routineTimes,
+      warnings: (data.warnings || []).map(String).filter(Boolean),
+    };
+  }
+
   // 입력값: 화면의 시간표 상태 { timetable, periodTimes, lunchTime, routineTimes }
   // 출력값: PUT /api/timetable 요청 본문
   // 기능: 월~금을 MON~FRI로 바꾸고 색상은 보내지 않는다.
@@ -597,7 +630,7 @@
     defaultBaseUrl, refreshTokenKey, ApiError, createApiClient, getErrorMessage, getCandidateErrorMessage,
     mappers: {
       addDays, getOccurrenceId, toKstParts, toKstIso, recurrenceToRepeat, repeatToRecurrence, reminderToAlarm, alarmToReminderAt,
-      eventFromServer, eventToServerBody, timetableFromServer, timetableToServer, groupFromServer,
+      eventFromServer, eventToServerBody, timetableFromServer, timetableExtractFromServer, timetableToServer, groupFromServer,
       notificationFromServer, candidateFromServer, candidateToUpdateBody,
     },
   };

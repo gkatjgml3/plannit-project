@@ -931,6 +931,19 @@ function getTimetableSlotKey({ day, period, title }) {
   return period === defaultAfterSchoolPeriod.period ? `${slot}:${normalizeSubjectTitle(title)}` : slot;
 }
 
+// 입력값: 없음
+// 출력값: 사진 가져오기에서 고를 수 있는 교시 목록
+// 기능: 서버가 읽은 교시 시간이 있으면 그 시간을 덮어쓰고, 방과후 교시와 읽지 않은 교시는 기존 값을 유지한다.
+function getImportPeriodTimes() {
+  const incoming = state.timetableImport?.extracted?.periodTimes;
+  if (!incoming?.length) return state.periodTimes;
+  const merged = new Map(state.periodTimes.map((item) => [item.period, item]));
+  for (const { period, start, end } of incoming) {
+    if (period !== defaultAfterSchoolPeriod.period) merged.set(period, { ...merged.get(period), period, start, end });
+  }
+  return [...merged.values()].sort((first, second) => first.period - second.period);
+}
+
 // 입력값: 수업 후보
 // 출력값: 해당 칸의 기존 과목 안내
 // 기능: 사진에서 읽은 수업이 기존 수업과 겹치는지 보여 준다.
@@ -957,7 +970,7 @@ function renderTimetableImportRow(candidate, index) {
       <label class="compact-field"><span>과목명</span><input type="text" ${field("title")} value="${escapeAttribute(candidate.title)}" placeholder="과목명을 입력해 주세요" /></label>
       <div class="field-pair">
         <label class="compact-field"><span>요일</span><select ${field("day")}><option value="">선택</option>${timetableWeekdays.map((day) => `<option value="${day}" ${candidate.day === day ? "selected" : ""}>${day}요일</option>`).join("")}</select></label>
-        <label class="compact-field"><span>교시</span><select ${field("period")}><option value="">선택</option>${state.periodTimes.map(({ period }) => `<option value="${period}" ${candidate.period === period ? "selected" : ""}>${getTimetablePeriodLabel(period)}</option>`).join("")}</select></label>
+        <label class="compact-field"><span>교시</span><select ${field("period")}><option value="">선택</option>${getImportPeriodTimes().map(({ period }) => `<option value="${period}" ${candidate.period === period ? "selected" : ""}>${getTimetablePeriodLabel(period)}</option>`).join("")}</select></label>
       </div>
       <p class="timetable-import-slot-note" ${slotNote ? "" : "hidden"}>${escapeAttribute(slotNote)}</p>
     </fieldset>`;
@@ -996,6 +1009,7 @@ function renderTimetableImport() {
           ${reviewing ? `
             <h2>수업을 확인해 주세요</h2>
             ${draft.candidates.length ? "<p>요일·교시·과목명을 확인하고 저장할 수업을 골라 주세요.</p>" : "<p>읽은 수업이 없어요. 요일과 교시가 잘 보이는 사진을 다시 올리거나 과목을 직접 입력해 주세요.</p>"}
+            ${draft.warnings?.length ? `<ul class="timetable-import-warnings">${draft.warnings.map((warning) => `<li><span class="timetable-review-badge">확인 필요</span> ${escapeAttribute(warning)}</li>`).join("")}</ul>` : ""}
             ${image ? `<details class="timetable-source"><summary>원본 사진 보기</summary><div class="preview-image-wrap">${image}</div></details>` : ""}
             ${photoButtons}
             ${draft.candidates.length ? `
@@ -1006,8 +1020,7 @@ function renderTimetableImport() {
             <div class="timetable-import-rows">${draft.candidates.map(renderTimetableImportRow).join("")}</div>
             <button class="secondary-button timetable-review-add" type="button" data-action="add-import-class">${icon("plus")}과목 더 입력하기</button>`
             : reading ? `<div class="timetable-reading" role="status">
-                <h2>시간표를 읽고 있어요</h2>
-                <p data-ocr-status>글자 인식 모델을 준비하고 있어요.</p>
+                ${api ? "<h2>시간표를 읽는 중이에요</h2><p>사진 크기에 따라 1분 가까이 걸릴 수 있어요.</p>" : '<h2>시간표를 읽고 있어요</h2><p data-ocr-status>글자 인식 모델을 준비하고 있어요.</p>'}
                 <progress max="100" aria-label="사진 인식 진행 상태"></progress>
               </div>
               <div class="preview-image-wrap">${image}</div>`
@@ -1017,9 +1030,10 @@ function renderTimetableImport() {
           <input type="file" id="timetable-camera-photo" class="sr-only" accept="image/jpeg,image/png" capture="environment" tabindex="-1" aria-hidden="true" />
         </div>
         <div class="notice-upload-footer timetable-import-footer">
-          <p class="timetable-import-error" role="alert" ${draft.error ? "" : "hidden"}>${escapeAttribute(draft.error)}</p>
+          <p class="timetable-import-error" role="alert" ${draft.error || draft.failure ? "" : "hidden"}>${escapeAttribute(draft.error || draft.failure?.message || "")}</p>
           ${reviewing ? `<button class="primary-button" type="submit" ${selectedCount ? "" : "disabled"}>${selectedCount ? `${selectedCount}개 수업 저장하기` : "수업 저장하기"}</button>`
             : reading ? '<button class="secondary-button" type="button" data-action="cancel-timetable-reading">분석 취소</button>'
+            : draft.failure ? `<div class="notice-upload-actions"><button class="secondary-button" type="button" data-action="manual-timetable-entry">직접 입력</button><button class="primary-button" type="button" data-action="analyze-timetable-photo">다시 시도</button></div>`
             : `<button class="primary-button" type="button" data-action="analyze-timetable-photo" ${image ? "" : "disabled"}>사진 읽기</button>`}
         </div>
       </form>
@@ -1063,6 +1077,10 @@ function selectTimetablePhoto(file) {
     if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
     draft.previewUrl = URL.createObjectURL(file);
     draft.fileName = file.name;
+    draft.file = file;
+    draft.failure = null;
+    draft.warnings = [];
+    draft.extracted = null;
     draft.candidates = [];
     draft.replaceExisting = false;
     draft.stage = "preview";
@@ -1076,6 +1094,10 @@ function selectTimetablePhoto(file) {
 async function readTimetablePhoto() {
   const draft = state.timetableImport;
   if (!draft.previewUrl || draft.stage === "reading") return;
+  if (api) {
+    await readTimetablePhotoFromServer(draft);
+    return;
+  }
   const controller = new AbortController();
   draft.controller = controller;
   draft.stage = "reading";
@@ -1110,13 +1132,66 @@ async function readTimetablePhoto() {
   }
 }
 
+// 입력값: 시간표 사진 가져오기 상태
+// 출력값: 없음
+// 기능: 시간표 사진을 서버에 보내 읽은 결과를 검토 단계로 보낸다. 90초가 넘으면 시간 초과 안내를 보이고, 취소하거나 늦게 온 응답은 버린다.
+async function readTimetablePhotoFromServer(draft) {
+  const run = { aborted: false, timedOut: false, abort() { this.aborted = true; } };
+  draft.controller = run;
+  draft.stage = "reading";
+  draft.error = "";
+  draft.failure = null;
+  renderApp();
+  let timerId;
+  const timeout = new Promise((resolve) => {
+    timerId = window.setTimeout(() => resolve("timeout"), window.PLANIT_EXTRACT_TIMEOUT_MS ?? 90000);
+  });
+  try {
+    const result = await Promise.race([api.extractTimetable(draft.file), timeout]);
+    if (run.aborted) return;
+    if (result === "timeout") {
+      run.aborted = true;
+      run.timedOut = true;
+      draft.stage = "preview";
+      draft.failure = { code: "TIMEOUT", message: "시간이 오래 걸리고 있어요. 다시 시도해 주세요." };
+      return;
+    }
+    const extracted = planitApi.mappers.timetableExtractFromServer(result);
+    draft.extracted = extracted;
+    draft.warnings = extracted.warnings;
+    draft.candidates = extracted.candidates.map((candidate) => ({ ...candidate, included: !candidate.needsReview }));
+    draft.replaceExisting = false;
+    draft.stage = "review";
+  } catch (error) {
+    if (run.aborted || error.code === "UNAUTHORIZED") return;
+    draft.stage = "preview";
+    draft.failure = { code: error.code, message: planitApi.getErrorMessage(error) };
+  } finally {
+    window.clearTimeout?.(timerId);
+    if (draft.controller === run) draft.controller = null;
+    if ((run.timedOut || !run.aborted) && state.timetableImport === draft) renderApp();
+  }
+}
+
+// 입력값: 서버가 읽은 시간표 결과(없을 수 있음)
+// 출력값: 없음
+// 기능: 읽은 교시·점심·조회/청소/종례 시간을 반영한다. 읽지 못한(null) 값은 기존 설정을 유지한다.
+function applyExtractedTimes(extracted) {
+  if (!extracted) return;
+  state.periodTimes = getImportPeriodTimes();
+  if (extracted.lunchTime) state.lunchTime = { ...extracted.lunchTime };
+  for (const [key, value] of Object.entries(extracted.routineTimes ?? {})) {
+    if (value && state.routineTimes[key]) state.routineTimes[key] = { ...state.routineTimes[key], ...value, label: value.label || state.routineTimes[key].label };
+  }
+}
+
 // 입력값: 없음
 // 출력값: 수업 저장 여부
 // 기능: 선택한 수업을 검증해 빈 칸에 추가하고 명시적으로 허용된 경우만 기존 수업을 교체한다.
 function saveTimetableImport() {
   const draft = state.timetableImport;
   const selected = draft.candidates.filter(({ included }) => included);
-  const periods = new Set(state.periodTimes.map(({ period }) => period));
+  const periods = new Set(getImportPeriodTimes().map(({ period }) => period));
   const slots = new Map();
   if (!selected.length || selected.some(({ title, day, period }) => !title.trim() || !timetableWeekdays.includes(day) || !periods.has(period))) {
     draft.error = "저장할 수업의 과목명, 요일, 교시를 모두 입력해 주세요.";
@@ -1146,7 +1221,7 @@ function saveTimetableImport() {
       overlaps += 1;
       continue;
     }
-    const classItem = { id: existing?.id ?? nextId++, day: candidate.day, period: candidate.period, title, teacher: "", room: "" };
+    const classItem = { id: existing?.id ?? nextId++, day: candidate.day, period: candidate.period, title, teacher: candidate.teacher ?? "", room: candidate.room ?? "" };
     if (existing) replacements.set(existing.id, classItem);
     else additions.push(classItem);
   }
@@ -1157,6 +1232,7 @@ function saveTimetableImport() {
     return false;
   }
   state.timetable = state.timetable.map((item) => replacements.get(item.id) ?? item).concat(additions);
+  applyExtractedTimes(draft.extracted);
   const afterSchool = additions.find(({ period }) => period === defaultAfterSchoolPeriod.period);
   if (afterSchool) state.selectedWeekday = afterSchool.day;
   state.timetableImportNotice = `${savedCount}개 수업을 반영했어요.${overlaps ? ` 기존 수업이 있는 ${overlaps}개 칸은 건너뛰었어요.` : ""}`;
@@ -1182,6 +1258,12 @@ function handleTimetableImportClick(action, dataset) {
   if (action === "cancel-timetable-reading") {
     draft.controller?.abort();
     draft.stage = "preview";
+  }
+  if (action === "manual-timetable-entry") {
+    draft.failure = null;
+    draft.error = "";
+    draft.candidates = [];
+    draft.stage = "review";
   }
   if (action === "close-timetable-import") {
     draft.controller?.abort();

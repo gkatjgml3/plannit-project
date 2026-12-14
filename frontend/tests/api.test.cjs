@@ -132,3 +132,19 @@ test("알림 변환: 종류와 일정 제목으로 문구를 만들고 readAt을
   assert.deepEqual([item.title, item.type, item.section, item.isRead], ["팀 프로젝트 그룹 일정이 추가되었어요.", "group", "오늘", false]);
   assert.equal(mappers.notificationFromServer({ id: 2, kind: "EVENT_REMINDER", eventId: 9, sentAt: "2026-12-10T01:00:00Z", readAt: "2026-12-10T02:00:00Z" }, titles, now).isRead, true);
 });
+
+test("시간표 인식: extractTimetable은 image를 multipart로 보내고, 응답은 월~금·확인 필요·null 시간으로 바뀐다", async () => {
+  const fakes = createFakes([{ body: { classes: [{ day: "MON", period: 1, title: "학급자치", teacher: "", room: "", uncertain: true }], periodTimes: [], lunchTime: null, routineTimes: { morning: { label: "조회", start: "08:05", end: "08:20", note: "" }, cleaning: null }, warnings: ["흐려요"] } }]);
+  const client = createApiClient({ baseUrl: "http://test", fetchImpl: fakes.fetchImpl, storage: fakes.storage, FormDataImpl: FormData });
+  const raw = await client.extractTimetable(new File([new Uint8Array([1])], "t.png", { type: "image/png" }));
+  assert.equal(fakes.calls[0].url, "http://test/api/timetable/extract");
+  assert.equal(fakes.calls[0].init.method, "POST");
+  assert.equal(fakes.calls[0].init.body.get("image").name, "t.png");
+  const mapped = mappers.timetableExtractFromServer(raw);
+  assert.deepEqual(mapped.candidates, [{ title: "학급자치", day: "월", period: 1, teacher: "", room: "", needsReview: true }]);
+  assert.equal(mapped.periodTimes, null);
+  assert.equal(mapped.lunchTime, null);
+  assert.deepEqual([mapped.routineTimes.morning.start, mapped.routineTimes.cleaning, mapped.routineTimes.homeroom], ["08:05", null, null]);
+  assert.deepEqual(mapped.warnings, ["흐려요"]);
+  assert.match(getErrorMessage("INVALID_IMAGE"), /사진을 읽을 수 없어요/u);
+});
