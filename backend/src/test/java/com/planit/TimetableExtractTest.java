@@ -134,7 +134,7 @@ class TimetableExtractTest {
 
 	private TimetableExtractService service(Duration timeout, long maxBytes) {
 		GeminiProperties properties = new GeminiProperties(SECRET_KEY, "gemini-3.5-flash-lite", timeout,
-				"http://127.0.0.1:" + server.getAddress().getPort(), null);
+				"http://127.0.0.1:" + server.getAddress().getPort(), null, null, Duration.ofMillis(10));
 		return new TimetableExtractService(new GeminiTimetableAnalyzer(properties), userId -> { }, maxBytes);
 	}
 

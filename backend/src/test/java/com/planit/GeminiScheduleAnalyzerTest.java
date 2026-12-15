@@ -74,7 +74,7 @@ class GeminiScheduleAnalyzerTest {
 
 	private GeminiScheduleAnalyzer analyzer(Duration timeout) {
 		return new GeminiScheduleAnalyzer(new GeminiProperties(SECRET_KEY, "gemini-3.8-flash", timeout,
-				"http://127.0.0.1:" + server.getAddress().getPort(), null));
+				"http://127.0.0.1:" + server.getAddress().getPort(), null, null, Duration.ofMillis(10)));
 	}
 
 	private AnalyzerResult analyze() {
@@ -202,7 +202,7 @@ class GeminiScheduleAnalyzerTest {
 	@Test
 	void unreachableServerIsProviderError() {
 		GeminiScheduleAnalyzer unreachable = new GeminiScheduleAnalyzer(
-				new GeminiProperties(SECRET_KEY, null, Duration.ofSeconds(2), "http://127.0.0.1:1", null));
+				new GeminiProperties(SECRET_KEY, null, Duration.ofSeconds(2), "http://127.0.0.1:1", null, null, Duration.ofMillis(10)));
 		assertThatThrownBy(() -> unreachable.analyze(new AnalysisInput(IMAGE, "image/png", "Asia/Seoul")))
 				.isInstanceOfSatisfying(ScheduleAnalysisException.class,
 						e -> assertThat(e.getCode()).isEqualTo("AI_PROVIDER_ERROR"));

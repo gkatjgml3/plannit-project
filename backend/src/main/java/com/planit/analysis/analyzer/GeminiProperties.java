@@ -15,11 +15,13 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  */
 @ConfigurationProperties("planit.ai.gemini")
 public record GeminiProperties(String apiKey, String model, Duration timeout, String baseUrl, String apiRevision,
-		String envApiKey) {
+		String envApiKey, Duration retryBaseDelay) {
 
 	/** 기본 모델·제한 시간. application.yml의 기본값과 같아야 한다(테스트가 확인). 프론트 대기(최대 90초)보다 짧게 둔다. */
 	public static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
 	public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+	/** 일시 오류 재시도의 첫 대기. 두 번째 대기는 이것의 2.5배(기본 0.8초 → 2초). 테스트에서 짧게 줄일 수 있다. */
+	public static final Duration DEFAULT_RETRY_BASE_DELAY = Duration.ofMillis(800);
 
 	@ConstructorBinding
 	public GeminiProperties {
@@ -29,11 +31,12 @@ public record GeminiProperties(String apiKey, String model, Duration timeout, St
 		baseUrl = baseUrl == null || baseUrl.isBlank() ? "https://generativelanguage.googleapis.com" : baseUrl.trim();
 		apiRevision = apiRevision == null || apiRevision.isBlank() ? "2026-05-20" : apiRevision.trim();
 		envApiKey = null;
+		retryBaseDelay = retryBaseDelay == null || retryBaseDelay.isNegative() ? DEFAULT_RETRY_BASE_DELAY : retryBaseDelay;
 	}
 
 	/** 키 하나(파일 또는 환경변수 값)로 만드는 편의 생성자. */
 	public GeminiProperties(String apiKey, String model, Duration timeout, String baseUrl, String apiRevision) {
-		this(apiKey, model, timeout, baseUrl, apiRevision, null);
+		this(apiKey, model, timeout, baseUrl, apiRevision, null, null);
 	}
 
 	/** 입력값: 없음 / 출력값: 키가 있는지 / 기능: 키 값을 드러내지 않고 설정 여부만 알려 준다. */
