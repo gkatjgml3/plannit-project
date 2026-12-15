@@ -3261,6 +3261,13 @@ textarea {
   font-size: 14px;
 }
 
+.auth-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
 .auth-footer button {
   min-height: 44px;
   padding: 0 4px;

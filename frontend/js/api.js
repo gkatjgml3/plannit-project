@@ -7,6 +7,7 @@
   if (root) root.PlanitApi = api;
 })(typeof window === "undefined" ? undefined : window, function createPlanitApiModule() {
   const defaultBaseUrl = "http://localhost:8080";
+  const cloudBaseUrl = "https://planit-backend-449f.onrender.com";
   const refreshTokenKey = "planit.refreshToken";
   const timezone = "Asia/Seoul";
   const kstOffsetMs = 9 * 60 * 60 * 1000;
@@ -18,6 +19,7 @@
 
   const errorMessages = {
     NETWORK: "서버에 연결할 수 없어요. 백엔드가 켜져 있는지 확인해 주세요.",
+    AI_DAILY_LIMIT_REACHED: "오늘 사진 분석 가능 횟수를 모두 썼어요. 내일 다시 시도해 주세요. 사진 없이 직접 입력하는 방법은 계속 쓸 수 있어요.",
     UNAUTHORIZED: "로그인이 필요해요. 다시 로그인해 주세요.",
     INVALID_CREDENTIALS: "아이디 또는 비밀번호가 맞지 않아요.",
     REFRESH_TOKEN_REUSED: "로그인이 만료됐어요. 다시 로그인해 주세요.",
@@ -80,6 +82,14 @@
     }
   }
 
+  // 입력값: 직접 지정한 서버 주소(없을 수 있음), 현재 페이지의 hostname
+  // 출력값: 사용할 서버 주소
+  // 기능: 지정한 주소가 있으면 그대로 쓰고, 없으면 localhost·127.0.0.1(또는 hostname 없음)에서만 로컬 서버, 그 외 배포 사이트는 클라우드 서버를 쓴다.
+  function resolveBaseUrl(configuredBase, hostname) {
+    if (configuredBase) return String(configuredBase);
+    return !hostname || hostname === "localhost" || hostname === "127.0.0.1" ? defaultBaseUrl : cloudBaseUrl;
+  }
+
   // 입력값: 오류 객체 또는 오류 코드 문자열
   // 출력값: 화면에 표시할 한국어 문구
   // 기능: ApiError가 아닌 예외도 같은 형태의 안내 문구로 바꾼다.
@@ -104,6 +114,12 @@
     const storage = options.storage || null;
     const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
     const FormDataImpl = options.FormDataImpl || (typeof FormData === "function" ? FormData : null);
+    const setTimer = options.setTimer || (typeof setTimeout === "function" ? (handler, milliseconds) => setTimeout(handler, milliseconds) : null);
+    const clearTimer = options.clearTimer || (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : () => {});
+    const requestTimeoutMs = options.requestTimeoutMs ?? 75000;
+    const slowAfterMs = options.slowAfterMs ?? 4000;
+    const maxRecoveries = options.maxRecoveries ?? 2;
+    let slowCount = 0;
     let accessToken = "";
     let refreshing = null;
 
@@ -154,11 +170,74 @@
       }
     }
 
-    // 입력값: 메서드, 경로, 옵션(body, query, form, auth, retry)
+    // 입력값: 주소, fetch 옵션
+    // 출력값: 응답 객체
+    // 기능: 한 번 요청하고, 제한 시간(기본 75초)이 지나면 요청을 끊고 { timedOut: true }를 던진다.
+    async function fetchOnce(url, init) {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const attemptInit = controller ? { ...init, signal: controller.signal } : init;
+      if (!setTimer) return fetchImpl(url, attemptInit);
+      let timerId;
+      const timeout = new Promise((resolve, reject) => {
+        timerId = setTimer(() => {
+          if (controller) controller.abort();
+          reject({ timedOut: true });
+        }, requestTimeoutMs);
+      });
+      try {
+        return await Promise.race([fetchImpl(url, attemptInit), timeout]);
+      } finally {
+        clearTimer(timerId);
+      }
+    }
+
+    // 입력값: 없음
+    // 출력값: 없음
+    // 기능: 잠든 서버를 깨우기 위해 /health를 한 번 부른다. 실패해도 무시한다.
+    async function pingHealth() {
+      try {
+        await fetchOnce(`${baseUrl}/health`, { method: "GET", headers: {} });
+      } catch {
+        // 깨우는 요청이 실패해도 원래 요청의 재시도 결과로 판단한다.
+      }
+    }
+
+    // 입력값: 주소, fetch 옵션, 복구 허용 여부, 시간 초과 뒤 다시 보내도 안전한지(GET만 true)
+    // 출력값: 응답 객체
+    // 기능: 4초 넘게 걸리면 "서버를 깨우는 중" 알림을 켜고, 연결이 끊기면 /health로 깨운 뒤 최대 2번 다시 보낸다.
+    async function sendWithRecovery(url, init, { recover, retryAfterTimeout }) {
+      let slow = false;
+      let slowTimerId;
+      if (options.onSlowChange && setTimer) {
+        slowTimerId = setTimer(() => {
+          slow = true;
+          slowCount += 1;
+          if (slowCount === 1) options.onSlowChange(true);
+        }, slowAfterMs);
+      }
+      try {
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            return await fetchOnce(url, init);
+          } catch (failure) {
+            if (!recover || attempt >= maxRecoveries || (failure && failure.timedOut && !retryAfterTimeout)) throw failure;
+            await pingHealth();
+          }
+        }
+      } finally {
+        if (slowTimerId !== undefined) clearTimer(slowTimerId);
+        if (slow) {
+          slowCount -= 1;
+          if (slowCount === 0) options.onSlowChange(false);
+        }
+      }
+    }
+
+    // 입력값: 메서드, 경로, 옵션(body, query, form, auth, retry, recover)
     // 출력값: 응답 본문 JSON
     // 기능: 인증 헤더를 붙여 요청하고, 401이면 토큰을 한 번 갱신해 다시 보낸다.
     async function request(method, path, requestOptions = {}) {
-      const { body, query, form, auth = true, retry = true, headers: extraHeaders } = requestOptions;
+      const { body, query, form, auth = true, retry = true, recover = true, headers: extraHeaders } = requestOptions;
       if (!fetchImpl) throw new ApiError({ code: "NETWORK" });
       const search = query ? Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== "")
         .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&") : "";
@@ -175,7 +254,7 @@
 
       let response;
       try {
-        response = await fetchImpl(url, init);
+        response = await sendWithRecovery(url, init, { recover, retryAfterTimeout: method === "GET" });
       } catch {
         throw new ApiError({ code: "NETWORK" });
       }
@@ -221,6 +300,17 @@
       request,
       hasSession: () => Boolean(accessToken || readRefreshToken()),
       clearSession: clearTokens,
+
+      // 입력값: 없음
+      // 출력값: 없음
+      // 기능: 앱이 시작될 때 잠든 서버를 미리 깨운다. 실패해도 화면에는 영향이 없다.
+      async wakeServer() {
+        try {
+          await request("GET", "/health", { auth: false, retry: false, recover: false });
+        } catch {
+          // 깨우기에 실패해도 첫 요청에서 다시 시도한다.
+        }
+      },
 
       // 입력값: 아이디(또는 이메일)와 비밀번호
       // 출력값: 내 프로필
@@ -627,7 +717,7 @@
   }
 
   return {
-    defaultBaseUrl, refreshTokenKey, ApiError, createApiClient, getErrorMessage, getCandidateErrorMessage,
+    defaultBaseUrl, cloudBaseUrl, resolveBaseUrl, refreshTokenKey, ApiError, createApiClient, getErrorMessage, getCandidateErrorMessage,
     mappers: {
       addDays, getOccurrenceId, toKstParts, toKstIso, recurrenceToRepeat, repeatToRecurrence, reminderToAlarm, alarmToReminderAt,
       eventFromServer, eventToServerBody, timetableFromServer, timetableExtractFromServer, timetableToServer, groupFromServer,

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { createApiClient, getErrorMessage, mappers } = require("../js/api.js");
+const { createApiClient, getErrorMessage, mappers, resolveBaseUrl } = require("../js/api.js");
 
 // 입력값: 요청 순서대로 돌려줄 응답 목록 또는 응답 함수
 // 출력값: 호출 기록이 있는 가짜 fetch와 저장소
@@ -147,4 +147,67 @@ test("시간표 인식: extractTimetable은 image를 multipart로 보내고, 응
   assert.deepEqual([mapped.routineTimes.morning.start, mapped.routineTimes.cleaning, mapped.routineTimes.homeroom], ["08:05", null, null]);
   assert.deepEqual(mapped.warnings, ["흐려요"]);
   assert.match(getErrorMessage("INVALID_IMAGE"), /사진을 읽을 수 없어요/u);
+});
+
+test("서버 주소: 지정한 값이 우선이고, 없으면 localhost·127.0.0.1만 로컬 서버, 배포 사이트는 클라우드 서버를 쓴다", () => {
+  assert.equal(resolveBaseUrl("http://custom:9000", "gkatjgml3.github.io"), "http://custom:9000");
+  assert.equal(resolveBaseUrl("", "localhost"), "http://localhost:8080");
+  assert.equal(resolveBaseUrl(undefined, "127.0.0.1"), "http://localhost:8080");
+  assert.equal(resolveBaseUrl(undefined, "gkatjgml3.github.io"), "https://planit-backend-449f.onrender.com");
+  assert.equal(resolveBaseUrl(undefined, "localhost.evil.com"), "https://planit-backend-449f.onrender.com");
+  assert.equal(resolveBaseUrl(undefined, ""), "http://localhost:8080");
+});
+
+test("하루 한도: 429 AI_DAILY_LIMIT_REACHED는 한국어 안내(직접 입력 가능)로 바뀐다", async () => {
+  const fakes = createFakes([{ status: 429, body: { code: "AI_DAILY_LIMIT_REACHED", message: "limit" } }]);
+  const client = createApiClient({ baseUrl: "http://test", fetchImpl: fakes.fetchImpl, storage: fakes.storage });
+  await assert.rejects(client.request("POST", "/api/analyses"), (error) => {
+    assert.equal(error.code, "AI_DAILY_LIMIT_REACHED");
+    assert.match(getErrorMessage(error), /오늘 사진 분석 가능 횟수를 모두 썼어요. 내일 다시 시도해 주세요.*직접 입력/u);
+    return true;
+  });
+});
+
+test("연결이 끊기면 /health로 깨운 뒤 최대 2번 다시 보내고, 그래도 안 되면 기존 연결 오류를 낸다", async () => {
+  const wakes = createFakes([new Error("down"), { body: null }, new Error("down"), { body: null }, { body: { ok: true } }]);
+  const client = createApiClient({ baseUrl: "http://test", fetchImpl: wakes.fetchImpl, storage: wakes.storage });
+  assert.deepEqual(await client.request("POST", "/api/x", { body: {} }), { ok: true });
+  assert.deepEqual(wakes.calls.map(({ url }) => url.replace("http://test", "")), ["/api/x", "/health", "/api/x", "/health", "/api/x"]);
+  const failing = createFakes([new Error("a"), { body: null }, new Error("b"), { body: null }, new Error("c")]);
+  const failingClient = createApiClient({ baseUrl: "http://test", fetchImpl: failing.fetchImpl, storage: failing.storage });
+  await assert.rejects(failingClient.request("GET", "/api/x"), (error) => error.code === "NETWORK" && /서버에 연결할 수 없어요/u.test(error.userMessage));
+  assert.equal(failing.calls.length, 5);
+});
+
+test("4초 넘게 걸리면 onSlowChange(true), 끝나면 false를 부르고, 75초가 지나면 요청을 끊는다(POST는 다시 보내지 않는다)", async () => {
+  const timers = [];
+  const events = [];
+  let resolveFetch;
+  const fetchImpl = () => new Promise((resolve) => { resolveFetch = resolve; });
+  const client = createApiClient({
+    baseUrl: "http://test", fetchImpl, storage: createFakes([]).storage,
+    setTimer: (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; }, clearTimer: () => {},
+    onSlowChange: (slow) => events.push(slow),
+  });
+  const pending = client.request("GET", "/api/x");
+  assert.deepEqual(timers.map(({ milliseconds }) => milliseconds).sort((a, b) => a - b), [4000, 75000]);
+  timers.find(({ milliseconds }) => milliseconds === 4000).handler();
+  resolveFetch({ status: 200, ok: true, text: async () => "{}" });
+  await pending;
+  assert.deepEqual(events, [true, false]);
+
+  const posts = [];
+  const hanging = createApiClient({
+    baseUrl: "http://test", fetchImpl: () => { posts.push(1); return new Promise(() => {}); }, storage: createFakes([]).storage,
+    setTimer: (handler, milliseconds) => { if (milliseconds === 75000) handler(); return 1; }, clearTimer: () => {},
+  });
+  await assert.rejects(hanging.request("POST", "/api/x", { body: {} }), (error) => error.code === "NETWORK");
+  assert.equal(posts.length, 1);
+});
+
+test("wakeServer는 /health를 한 번 부르고 실패해도 예외를 내지 않는다", async () => {
+  const fakes = createFakes([{ status: 503, body: null }]);
+  const client = createApiClient({ baseUrl: "http://test", fetchImpl: fakes.fetchImpl, storage: fakes.storage });
+  await client.wakeServer();
+  assert.deepEqual(fakes.calls.map(({ url }) => url), ["http://test/health"]);
 });

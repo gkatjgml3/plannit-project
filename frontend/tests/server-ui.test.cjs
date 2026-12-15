@@ -27,7 +27,8 @@ function createServerApp(routes = {}, { refreshToken = "", hash = "" } = {}) {
     addEventListener: (name, handler) => { listeners[name] = handler; },
     sessionStorage: { getItem: () => null, setItem() { throw new Error("서버 연동 모드는 sessionStorage에 저장하지 않아야 해요"); } },
     localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) },
-    setTimeout: (handler, milliseconds = 0) => setTimeout(handler, Math.min(milliseconds, 3)),
+    setTimeout: (handler, milliseconds = 0) => (milliseconds >= 3000 ? 0 : setTimeout(handler, Math.min(milliseconds, 3))),
+    clearTimeout: () => {},
     FormData,
     fetch: async (url, init = {}) => {
       const key = `${init.method} ${url.replace("http://fake", "").split("?")[0]}`;
@@ -745,4 +746,49 @@ test("새로고침 복원: 뒤로 가기로 해시가 바뀌면 그 화면으로
   assert.equal(app.evaluate("state.currentView"), "calendar");
   assert.equal(app.location.hash, "#calendar");
   assert.equal(app.historyLog.filter(([kind]) => kind === "push").length, 2);
+});
+
+test("서버 깨우기: 앱이 시작되면 로그인 화면이 뜨기 전에 /health를 한 번 부르고, 실패해도 화면은 정상이다", async () => {
+  const app = createServerApp({ "GET /health": () => ({ status: 503, body: { code: "SLEEPING" } }) });
+  await app.flush();
+  assert.equal(app.calls.filter(({ key }) => key === "GET /health").length, 1);
+  assert.match(app.root.innerHTML, /로그인/u);
+  assert.match(app.root.innerHTML, /처음이라면 회원가입으로 시작해 보세요/u);
+  assert.doesNotMatch(app.root.innerHTML, /서버에 연결할 수 없어요/u);
+});
+
+test("서버 깨우기: 요청이 4초 넘게 걸리면 안내를 보이고 응답이 오면 지운다", async () => {
+  let release;
+  const app = createServerApp({ ...loginRoutes, "POST /api/auth/login": () => new Promise((resolve) => { release = () => resolve({ body: { accessToken: "a1", refreshToken: "r1" } }); }) });
+  const timers = [];
+  app.window.setTimeout = (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; };
+  app.evaluate('state.login.username = "demo"; state.login.password = "x";');
+  app.submit("login");
+  await app.flush();
+  assert.doesNotMatch(app.root.innerHTML, /서버를 깨우는 중이에요/u);
+  timers.find(({ milliseconds }) => milliseconds === 4000).handler();
+  assert.match(app.root.innerHTML, /서버를 깨우는 중이에요. 최대 1분 정도 걸릴 수 있어요/u);
+  release();
+  await app.flush();
+  assert.doesNotMatch(app.root.innerHTML, /서버를 깨우는 중이에요/u);
+  assert.equal(app.evaluate("state.serverWaking"), false);
+});
+
+test("하루 한도: 시간표 읽기에서 429(AI_DAILY_LIMIT_REACHED)가 오면 안내와 직접 입력만 보인다", async () => {
+  const app = await createTimetablePhotoApp({ "POST /api/timetable/extract": () => ({ status: 429, body: { code: "AI_DAILY_LIMIT_REACHED", message: "x" } }) });
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  assert.match(app.root.innerHTML, /오늘 사진 분석 가능 횟수를 모두 썼어요. 내일 다시 시도해 주세요/u);
+  assert.match(app.root.innerHTML, /직접 입력하는 방법은 계속 쓸 수 있어요/u);
+  assert.match(app.root.innerHTML, /data-action="manual-timetable-entry"/u);
+  assert.doesNotMatch(app.root.innerHTML, /data-action="analyze-timetable-photo"[^>]*>다시 시도/u);
+});
+
+test("하루 한도: 공지 사진 분석에서 429가 오면 안내와 직접 입력 버튼을 보이고 다시 시도는 없다", async () => {
+  const app = await createUploadApp({ "POST /api/analyses": () => ({ status: 429, body: { code: "AI_DAILY_LIMIT_REACHED", message: "x" } }) });
+  app.click("analyze-image");
+  await app.flush();
+  assert.match(app.root.innerHTML, /오늘 사진 분석 가능 횟수를 모두 썼어요/u);
+  assert.match(app.root.innerHTML, /data-action="new-event"[^>]*>직접 입력/u);
+  assert.doesNotMatch(app.root.innerHTML, /data-action="analyze-image"/u);
 });

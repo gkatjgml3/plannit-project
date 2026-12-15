@@ -14,8 +14,11 @@ const restorableViewHashes = Object.freeze({
 const planitApi = window.PlanitApi ?? null;
 const serverMappers = planitApi?.mappers ?? null;
 const api = planitApi ? planitApi.createApiClient({
-  baseUrl: window.PLANIT_API_BASE || planitApi.defaultBaseUrl,
+  baseUrl: planitApi.resolveBaseUrl(window.PLANIT_API_BASE, window.location?.hostname),
   storage: window.localStorage,
+  setTimer: (handler, milliseconds) => window.setTimeout(handler, milliseconds),
+  clearTimer: (id) => window.clearTimeout?.(id),
+  onSlowChange: (slow) => showWakingNotice(slow),
   fetchImpl: (...args) => window.fetch(...args),
   FormDataImpl: window.FormData,
   onAuthLost: handleAuthLost,
@@ -48,6 +51,7 @@ const state = {
   // 서버 연동 상태: 시작 복원 중 여부, 진행 중인 요청 수, 화면 위 안내 줄의 오류와 다시 시도 작업, 폼별 오류 문구
   booting: false,
   hashReady: false,
+  serverWaking: false,
   dataStatus: { loading: 0, error: "" },
   retryTask: null,
   authError: "",
@@ -297,6 +301,19 @@ function handleAuthLost() {
   renderApp();
 }
 
+// 입력값: 요청이 평소보다 오래 걸리는지 여부
+// 출력값: 없음
+// 기능: 무료 서버가 잠에서 깨는 동안 "서버를 깨우는 중" 안내를 켜고, 응답이 오면 입력 중인 화면을 건드리지 않고 안내만 지운다.
+function showWakingNotice(slow) {
+  state.serverWaking = slow;
+  if (!app.insertAdjacentHTML || !app.querySelector) {
+    renderApp();
+    return;
+  }
+  app.querySelectorAll(".data-status:not(.is-error)").forEach((element) => element.remove());
+  if (slow && !state.dataStatus.error) app.insertAdjacentHTML("beforeend", renderDataStatus());
+}
+
 // 입력값: 서버 요청을 하는 비동기 작업, 옵션(onError: 오류를 직접 처리하면 true 반환, retry: 다시 시도할 때 쓸 작업)
 // 출력값: 작업 결과, 실패하면 undefined
 // 기능: 요청 중에는 안내 줄에 진행 상태를 보이고, 실패하면 한국어 오류 안내와 다시 시도 버튼을 보인다.
@@ -328,6 +345,7 @@ function renderDataStatus() {
   if (error) {
     return `<div class="data-status is-error" role="alert"><span>${escapeAttribute(error)}</span>${state.retryTask ? '<button type="button" data-action="retry-load">다시 시도</button>' : ""}<button type="button" data-action="dismiss-data-error" aria-label="닫기">${icon("close")}</button></div>`;
   }
+  if (state.serverWaking) return '<div class="data-status" role="status" data-waking>서버를 깨우는 중이에요. 최대 1분 정도 걸릴 수 있어요.</div>';
   return loading > 0 ? '<div class="data-status" role="status">불러오는 중이에요…</div>' : "";
 }
 
@@ -445,6 +463,7 @@ function renderLogin() {
         <button class="primary-button" type="submit" ${isLoginReady() ? "" : "disabled"}>로그인</button>
         <button class="forgot-button" type="button" data-action="open-password-reset">비밀번호를 잊으셨나요?</button>
       </form>
+      ${api ? '<p class="auth-hint">처음이라면 회원가입으로 시작해 보세요.</p>' : ""}
       <p class="auth-footer">아직 계정이 없나요?<button type="button" data-action="open-signup">회원가입</button></p>
     </section>
   `;
@@ -1040,6 +1059,7 @@ function renderTimetableImport() {
           <p class="timetable-import-error" role="alert" ${draft.error || draft.failure ? "" : "hidden"}>${escapeAttribute(draft.error || draft.failure?.message || "")}</p>
           ${reviewing ? `<button class="primary-button" type="submit" ${selectedCount ? "" : "disabled"}>${selectedCount ? `${selectedCount}개 수업 저장하기` : "수업 저장하기"}</button>`
             : reading ? '<button class="secondary-button" type="button" data-action="cancel-timetable-reading">분석 취소</button>'
+            : draft.failure?.code === "AI_DAILY_LIMIT_REACHED" ? '<button class="primary-button" type="button" data-action="manual-timetable-entry">직접 입력</button>'
             : draft.failure ? `<div class="notice-upload-actions"><button class="secondary-button" type="button" data-action="manual-timetable-entry">직접 입력</button><button class="primary-button" type="button" data-action="analyze-timetable-photo">다시 시도</button></div>`
             : `<button class="primary-button" type="button" data-action="analyze-timetable-photo" ${image ? "" : "disabled"}>사진 읽기</button>`}
         </div>
@@ -1732,7 +1752,7 @@ function renderUploadPreview() {
 // 출력값: 이미지 분석 오류·빈 결과 상태 HTML 문자열
 // 기능: 분석 실패와 일정 미검출 상태에 맞는 안내와 재시도 버튼을 표시한다.
 function renderAnalysisMessage(title, description, iconName, canRetry = true) {
-  const retry = iconName === "warning" && state.upload.previewUrl;
+  const retry = iconName === "warning" && state.upload.previewUrl && state.upload.failureCode !== "AI_DAILY_LIMIT_REACHED";
   return `<div class="analysis-message"><span>${icon(iconName)}</span><h2>${title}</h2><p>${escapeAttribute(description)}</p><div class="analysis-message-actions"><button class="secondary-button" type="button" data-action="reset-upload">다른 사진 선택</button>${canRetry ? `<button class="primary-button" type="button" data-action="${retry ? "analyze-image" : "new-event"}">${retry ? "다시 시도" : "직접 입력"}</button>` : ""}</div></div>`;
 }
 
@@ -4144,6 +4164,7 @@ app.addEventListener("submit", handleSubmit);
 app.addEventListener("click", handleClick);
 if (api) {
   window.addEventListener?.("hashchange", handleHashChange);
+  void api.wakeServer();
   resetServerData();
   void bootstrapSession();
 } else {
