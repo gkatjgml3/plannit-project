@@ -14,7 +14,9 @@ node frontend/server.js
 
 - 백엔드의 CORS는 `http://localhost:4173`과 `http://127.0.0.1:4173`만 허용합니다. 다른 포트(`PLANIT_PORT`)로 띄우면 서버 요청이 막힙니다.
 - 데모 계정: `demo` / `demo1234!`, `friend` / `demo1234!` (아이디로 로그인)
-- 서버 주소를 바꾸려면 `index.html`을 불러오기 전에 `window.PLANIT_API_BASE = "http://..."`를 지정합니다.
+- 서버 주소는 `window.PLANIT_API_BASE`가 있으면 그 값을, 없으면 `localhost`·`127.0.0.1`에서는 `http://localhost:8080`, 배포 사이트(GitHub Pages 등)에서는 `https://planit-backend-449f.onrender.com`을 씁니다. 바꾸려면 `index.html`을 불러오기 전에 `window.PLANIT_API_BASE = "http://..."`를 지정합니다.
+- 클라우드(Render 무료) 서버는 15분 동안 요청이 없으면 잠듭니다. 앱이 시작될 때 `GET /health`로 미리 깨우고, 요청이 4초 넘게 걸리면 "서버를 깨우는 중이에요" 안내를 보입니다. 일반 요청 제한 시간은 75초이고, 연결이 끊기면 `/health`로 깨운 뒤 최대 2번 다시 보냅니다(시간 초과된 POST는 중복 방지를 위해 다시 보내지 않습니다).
+- 사진 분석·시간표 읽기에서 `AI_DAILY_LIMIT_REACHED`(429)가 오면 "오늘 사진 분석 가능 횟수를 모두 썼어요" 안내와 직접 입력 버튼을 보입니다. 클라우드 DB에는 데모 계정이 없으므로 회원가입으로 시작합니다.
 - 백엔드가 꺼져 있으면 화면에 "서버에 연결할 수 없어요" 안내가 뜨고, 켠 뒤 **다시 시도**(또는 새로고침)하면 이어집니다.
 
 화면 동작과 서버 연동은 아래 명령으로 검사합니다. 서버 연동 테스트는 가짜 서버를 쓰므로 백엔드 없이 돌아갑니다.
