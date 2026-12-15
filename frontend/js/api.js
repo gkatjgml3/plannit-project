@@ -120,6 +120,7 @@
     const slowAfterMs = options.slowAfterMs ?? 4000;
     const maxRecoveries = options.maxRecoveries ?? 2;
     let slowCount = 0;
+    let serverAwake = false;
     let accessToken = "";
     let refreshing = null;
 
@@ -204,11 +205,11 @@
 
     // 입력값: 주소, fetch 옵션, 복구 허용 여부, 시간 초과 뒤 다시 보내도 안전한지(GET만 true)
     // 출력값: 응답 객체
-    // 기능: 4초 넘게 걸리면 "서버를 깨우는 중" 알림을 켜고, 연결이 끊기면 /health로 깨운 뒤 최대 2번 다시 보낸다.
-    async function sendWithRecovery(url, init, { recover, retryAfterTimeout }) {
+    // 기능: 서버가 아직 응답한 적 없는 상태에서 알림이 허용된 요청이 4초 넘게 걸리면 "서버를 깨우는 중" 알림을 켜고, 연결이 끊기면 /health로 깨운 뒤 최대 2번 다시 보낸다.
+    async function sendWithRecovery(url, init, { recover, retryAfterTimeout, slowNotice }) {
       let slow = false;
       let slowTimerId;
-      if (options.onSlowChange && setTimer) {
+      if (options.onSlowChange && setTimer && slowNotice && !serverAwake) {
         slowTimerId = setTimer(() => {
           slow = true;
           slowCount += 1;
@@ -218,7 +219,9 @@
       try {
         for (let attempt = 0; ; attempt += 1) {
           try {
-            return await fetchOnce(url, init);
+            const response = await fetchOnce(url, init);
+            if (response && response.status < 500) serverAwake = true;
+            return response;
           } catch (failure) {
             if (!recover || attempt >= maxRecoveries || (failure && failure.timedOut && !retryAfterTimeout)) throw failure;
             await pingHealth();
@@ -237,7 +240,7 @@
     // 출력값: 응답 본문 JSON
     // 기능: 인증 헤더를 붙여 요청하고, 401이면 토큰을 한 번 갱신해 다시 보낸다.
     async function request(method, path, requestOptions = {}) {
-      const { body, query, form, auth = true, retry = true, recover = true, headers: extraHeaders } = requestOptions;
+      const { body, query, form, auth = true, retry = true, recover = true, slowNotice = true, headers: extraHeaders } = requestOptions;
       if (!fetchImpl) throw new ApiError({ code: "NETWORK" });
       const search = query ? Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== "")
         .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&") : "";
@@ -254,7 +257,7 @@
 
       let response;
       try {
-        response = await sendWithRecovery(url, init, { recover, retryAfterTimeout: method === "GET" });
+        response = await sendWithRecovery(url, init, { recover, slowNotice, retryAfterTimeout: method === "GET" });
       } catch {
         throw new ApiError({ code: "NETWORK" });
       }
@@ -387,10 +390,10 @@
         form.append("image", file, file.name || "notice.jpg");
         form.append("timezone", timezone);
         if (teamId) form.append("teamId", String(teamId));
-        return request("POST", "/api/analyses", { form });
+        return request("POST", "/api/analyses", { form, slowNotice: false });
       },
       getAnalysis: (id) => request("GET", `/api/analyses/${id}`),
-      retryAnalysis: (id) => request("POST", `/api/analyses/${id}/retry`),
+      retryAnalysis: (id) => request("POST", `/api/analyses/${id}/retry`, { slowNotice: false }),
       updateCandidate: (analysisId, candidateId, body) => request("PUT", `/api/analyses/${analysisId}/candidates/${candidateId}`, { body }),
       confirmAnalysis: (analysisId, candidateIds) => request("POST", `/api/analyses/${analysisId}/confirm`, { body: { candidateIds } }),
 
@@ -401,7 +404,7 @@
         if (!FormDataImpl) throw new ApiError({ code: "NETWORK" });
         const form = new FormDataImpl();
         form.append("image", file, file.name || "timetable.jpg");
-        return request("POST", "/api/timetable/extract", { form });
+        return request("POST", "/api/timetable/extract", { form, slowNotice: false });
       },
     };
   }

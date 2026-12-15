@@ -10,7 +10,7 @@ const apiSource = fs.readFileSync(path.join(__dirname, "../js/api.js"), "utf8");
 // 입력값: 경로별 응답 함수 목록 { "GET /api/events": (body, url) => ({status, body}) }, 저장된 리프레시 토큰
 // 출력값: 서버 연동 모드로 불러온 앱, 요청 기록과 조작 도구
 // 기능: api.js를 함께 불러오고 window.fetch를 가짜 서버로 바꿔 서버 연동 화면 흐름을 검사한다.
-function createServerApp(routes = {}, { refreshToken = "", hash = "" } = {}) {
+function createServerApp(routes = {}, { refreshToken = "", hash = "", setTimeout: timerOverride } = {}) {
   const root = { innerHTML: "", addEventListener() {} };
   const calls = [];
   const storage = new Map(refreshToken ? [["planit.refreshToken", refreshToken]] : []);
@@ -40,6 +40,7 @@ function createServerApp(routes = {}, { refreshToken = "", hash = "" } = {}) {
       return { status, ok: status < 300, text: async () => (responseBody === null ? "" : JSON.stringify(responseBody)) };
     },
   };
+  if (timerOverride) window.setTimeout = timerOverride;
   const context = vm.createContext({
     Date, URL: class TestUrl extends URL { static createObjectURL() { return "blob:test"; } static revokeObjectURL() {} }, document: { querySelector: () => root }, window, console,
   });
@@ -757,9 +758,9 @@ test("서버 깨우기: 앱이 시작되면 로그인 화면이 뜨기 전에 /h
   assert.doesNotMatch(app.root.innerHTML, /서버에 연결할 수 없어요/u);
 });
 
-test("서버 깨우기: 요청이 4초 넘게 걸리면 안내를 보이고 응답이 오면 지운다", async () => {
+test("서버 깨우기: 서버가 아직 응답한 적 없을 때 로그인이 4초 넘게 걸리면 안내를 보이고 응답이 오면 지운다", async () => {
   let release;
-  const app = createServerApp({ ...loginRoutes, "POST /api/auth/login": () => new Promise((resolve) => { release = () => resolve({ body: { accessToken: "a1", refreshToken: "r1" } }); }) });
+  const app = createServerApp({ ...loginRoutes, "GET /health": () => ({ status: 503, body: null }), "POST /api/auth/login": () => new Promise((resolve) => { release = () => resolve({ body: { accessToken: "a1", refreshToken: "r1" } }); }) });
   const timers = [];
   app.window.setTimeout = (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; };
   app.evaluate('state.login.username = "demo"; state.login.password = "x";');
@@ -791,4 +792,51 @@ test("하루 한도: 공지 사진 분석에서 429가 오면 안내와 직접 �
   assert.match(app.root.innerHTML, /오늘 사진 분석 가능 횟수를 모두 썼어요/u);
   assert.match(app.root.innerHTML, /data-action="new-event"[^>]*>직접 입력/u);
   assert.doesNotMatch(app.root.innerHTML, /data-action="analyze-image"/u);
+});
+
+test("서버 깨우기: /health가 4초 넘게 느리면(로그인 화면에서도) 안내를 보이고, 응답이 오면 지운다", async () => {
+  let release;
+  const timers = [];
+  const app = createServerApp({ "GET /health": () => new Promise((resolve) => { release = () => resolve({ body: null }); }) }, { setTimeout: (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; } });
+  await app.flush();
+  timers.find(({ milliseconds }) => milliseconds === 4000).handler();
+  assert.match(app.root.innerHTML, /서버를 깨우는 중이에요/u);
+  release();
+  await app.flush();
+  assert.doesNotMatch(app.root.innerHTML, /서버를 깨우는 중이에요/u);
+});
+
+test("서버 깨우기: /health가 이미 성공했으면 이후 요청이 4초를 넘겨도 안내를 띄우지 않는다", async () => {
+  let release;
+  const timers = [];
+  const app = createServerApp({ ...loginRoutes, "GET /health": () => ({ body: null }), "POST /api/auth/login": () => new Promise((resolve) => { release = () => resolve({ body: { accessToken: "a1", refreshToken: "r1" } }); }) }, { setTimeout: (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; } });
+  await app.flush();
+  timers.length = 0;
+  app.evaluate('state.login.username = "demo"; state.login.password = "x";');
+  app.submit("login");
+  await app.flush();
+  assert.equal(timers.some(({ milliseconds }) => milliseconds === 4000), false);
+  assert.doesNotMatch(app.root.innerHTML, /서버를 깨우는 중이에요/u);
+  release();
+  await app.flush();
+});
+
+test("서버 깨우기: 서버가 아직 응답한 적 없어도 AI 분석(시간표 읽기·공지 사진)은 4초를 넘겨도 안내를 띄우지 않고 진행 화면만 보인다", async () => {
+  const app = await createTimetablePhotoApp({ "GET /health": () => ({ status: 503, body: null }), "POST /api/timetable/extract": () => new Promise(() => {}) });
+  const timers = [];
+  app.window.setTimeout = (handler, milliseconds) => { timers.push({ handler, milliseconds }); return timers.length; };
+  app.click("analyze-timetable-photo");
+  await app.flush();
+  assert.equal(timers.some(({ milliseconds }) => milliseconds === 4000), false);
+  assert.match(app.root.innerHTML, /시간표를 읽는 중이에요/u);
+  assert.doesNotMatch(app.root.innerHTML, /서버를 깨우는 중이에요/u);
+
+  const upload = await createUploadApp({ "GET /health": () => ({ status: 503, body: null }), "POST /api/analyses": () => new Promise(() => {}) });
+  const uploadTimers = [];
+  upload.window.setTimeout = (handler, milliseconds) => { uploadTimers.push({ handler, milliseconds }); return uploadTimers.length; };
+  upload.click("analyze-image");
+  await upload.flush();
+  assert.equal(uploadTimers.some(({ milliseconds }) => milliseconds === 4000), false);
+  assert.match(upload.root.innerHTML, /일정을 찾고 있어요/u);
+  assert.doesNotMatch(upload.root.innerHTML, /서버를 깨우는 중이에요/u);
 });

@@ -211,3 +211,25 @@ test("wakeServer는 /health를 한 번 부르고 실패해도 예외를 내지 �
   await client.wakeServer();
   assert.deepEqual(fakes.calls.map(({ url }) => url), ["http://test/health"]);
 });
+
+test("안내 알림: AI 요청(extractTimetable·createAnalysis)은 알림 타이머를 걸지 않고, 한 번이라도 응답이 오면 이후 요청에도 걸지 않는다", async () => {
+  const timers = [];
+  const makeClient = (responses) => {
+    const fakes = createFakes(responses);
+    return createApiClient({
+      baseUrl: "http://test", fetchImpl: fakes.fetchImpl, storage: fakes.storage, FormDataImpl: FormData,
+      setTimer: (handler, milliseconds) => { timers.push(milliseconds); return timers.length; }, clearTimer: () => {}, onSlowChange: () => {},
+    });
+  };
+  const file = new File([new Uint8Array([1])], "t.png", { type: "image/png" });
+  const ai = makeClient([{ body: {} }, { body: {} }]);
+  await ai.extractTimetable(file);
+  await ai.createAnalysis(file);
+  assert.equal(timers.includes(4000), false);
+  timers.length = 0;
+  const normal = makeClient([{ body: {} }, { body: {} }]);
+  await normal.request("GET", "/api/a");
+  assert.equal(timers.filter((milliseconds) => milliseconds === 4000).length, 1);
+  await normal.request("GET", "/api/b");
+  assert.equal(timers.filter((milliseconds) => milliseconds === 4000).length, 1);
+});
